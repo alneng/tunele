@@ -75,7 +75,7 @@ This mirrors the prod/preview environments and is useful for verifying the Docke
 flowchart TB
   subgraph gh["GitHub Actions"]
     direction LR
-    lint["Lint"] & test["Test"] --> build["Build (Docker → GHCR)"] --> deploy["Deploy (kubectl + kustomize)"]
+    lint["Lint"] & test["Test"] --> build["Build (Docker → GHCR)"] --> migrate["Migrate (drizzle-kit → Neon)"] --> deploy["Deploy (kubectl + kustomize)"]
   end
 
   subgraph k3s["k3s Cluster (VPS)"]
@@ -109,14 +109,18 @@ The deployment pipeline (`backend-cicd.yml`) runs on:
 
 #### Pipeline Stages
 
-1. **Lint** - ESLint check (parallel with test)
-2. **Test** - Jest test suite (parallel with lint)
-3. **Build** - Docker image build with layer caching, push to GHCR
-4. **Deploy** - `kustomize edit set image` + `kubectl apply -k` to k3s cluster, with automatic rollback on failure
+1. **Target** - Resolves `prod` or `preview` once. A `master` ref always resolves to `prod`, whatever the dispatch input says
+2. **Lint** - ESLint check (parallel with test)
+3. **Test** - Jest test suite (parallel with lint)
+4. **Build** - Docker image build with layer caching, push to GHCR
+5. **Migrate** - `drizzle-kit migrate` against the target's Neon branch over its direct URL. A failure skips deploy
+6. **Deploy** - `kustomize edit set image` + `kubectl apply -k` to k3s cluster, with automatic rollback on failure
+
+A rollback restores the previous image but not the previous schema, so every migration must work with the release before it.
 
 #### Key Features
 
-- **Gated deployments**: Build only runs after lint and test pass
+- **Gated deployments**: Build only runs after lint and test pass; deploy only runs after migrate passes
 - **Concurrency control**: Prevents simultaneous deployments
 - **Docker layer caching**: Uses GitHub Actions cache for faster builds
 - **Rollout monitoring**: Waits for `kubectl rollout status` to confirm healthy pods
@@ -139,9 +143,11 @@ See [`kubernetes.md`](kubernetes.md) for the full operational guide including sc
 
 Configure these in your repository settings:
 
-| Secret       | Description                                           |
-| ------------ | ----------------------------------------------------- |
-| `KUBECONFIG` | Full kubeconfig YAML with contexts for prod & preview |
+| Secret                        | Description                                           |
+| ----------------------------- | ----------------------------------------------------- |
+| `KUBECONFIG`                  | Full kubeconfig YAML with contexts for prod & preview |
+| `DATABASE_DIRECT_URL_PROD`    | Direct (non-pooled) URL of the prod Neon branch       |
+| `DATABASE_DIRECT_URL_PREVIEW` | Direct (non-pooled) URL of the preview Neon branch    |
 
 ### Docker Configuration (Local Only)
 
