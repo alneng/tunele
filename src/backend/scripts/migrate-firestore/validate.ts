@@ -75,9 +75,9 @@ export function sessionRef(sessionId: string): string {
 }
 
 // Postgres prints inet in its own canonical form, so compare IPv6 addresses after the same
-// normalization on both sides.
-function normalizeIp(ip: string | null): string | null {
-  if (ip === null || isIP(ip) !== 6) return ip;
+// normalization on both sides. URL rejects a zone ID, which Postgres never holds, so leave one as is.
+export function normalizeIp(ip: string | null): string | null {
+  if (ip === null || isIP(ip) !== 6 || ip.includes("%")) return ip;
   return new URL(`http://[${ip}]`).hostname;
 }
 

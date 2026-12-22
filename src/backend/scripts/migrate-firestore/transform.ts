@@ -472,7 +472,7 @@ class Transformer {
       }
 
       let ipAddress = session.metadata?.ipAddress ?? null;
-      if (ipAddress !== null && isIP(ipAddress) === 0) {
+      if (ipAddress !== null && !isInetAddress(ipAddress)) {
         ipAddress = null;
         this.report.fallbacks.push({
           table: "sessions",
@@ -544,6 +544,11 @@ class Transformer {
 
 function gameKey(playlistKey: PlaylistKey, gameNumber: number): string {
   return `${playlistKey}#${gameNumber}`;
+}
+
+// Node accepts an IPv6 zone ID such as fe80::1%eth0, but Postgres inet rejects any.
+function isInetAddress(ip: string): boolean {
+  return isIP(ip) !== 0 && !ip.includes("%");
 }
 
 function unique<T>(values: T[]): T[] {

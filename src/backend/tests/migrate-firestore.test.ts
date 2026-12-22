@@ -8,6 +8,7 @@ import {
   transform,
 } from "../scripts/migrate-firestore/transform";
 import type { DriftKind, FirestoreExport } from "../scripts/migrate-firestore/types";
+import { normalizeIp } from "../scripts/migrate-firestore/validate";
 import type { GameResult } from "@/types/game.types";
 import {
   NOW,
@@ -113,6 +114,33 @@ describe("migrate-firestore transform", () => {
     ]) {
       expect(printed).not.toContain(secret);
     }
+  });
+
+  it.each([
+    ["an IPv6 address with a zone ID", "fe80::1%eth0"],
+    ["text that is no IP", "not-an-ip"],
+  ])("stores %s as a NULL session IP and records the fallback", (_label, ipAddress) => {
+    const { rows, report } = transform(
+      sourceOf({
+        users: [user("sub-a")],
+        sessions: [session(SESSION_A, { metadata: { ipAddress } })],
+      }),
+      NOW,
+    );
+
+    expect(rows.sessions).toEqual([expect.objectContaining({ ipAddress: null })]);
+    expect(report.fallbacks).toEqual([
+      { table: "sessions", reason: "ip_address is not a valid IP; stored as NULL" },
+    ]);
+  });
+
+  it.each([
+    ["an IPv4 address", "203.0.113.7", "203.0.113.7"],
+    ["an expanded IPv6 address", "2001:DB8:0:0::7", "[2001:db8::7]"],
+    ["an IPv6 zone ID", "fe80::1%eth0", "fe80::1%eth0"],
+    ["no address", null, null],
+  ])("normalizes %s for comparison without throwing", (_label, ip, expected) => {
+    expect(normalizeIp(ip)).toBe(expected);
   });
 
   it("creates the main playlist at its earliest snapshot and custom playlists at their Eastern createdAt", () => {
