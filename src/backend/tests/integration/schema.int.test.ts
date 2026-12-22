@@ -1,5 +1,4 @@
-import { count, eq, sql } from "drizzle-orm";
-import type { PgTable } from "drizzle-orm/pg-core";
+import { eq, sql } from "drizzle-orm";
 import {
   gamePlays,
   games,
@@ -10,7 +9,7 @@ import {
   tracks,
   users,
 } from "@/db/schema";
-import { getTestDb, tableNames, truncateAll } from "@test/helpers/pg";
+import { countRows, getTestDb, tableNames, truncateAll } from "@test/helpers/pg";
 import { setupMainPlaylist } from "@test/helpers/setupMainPlaylist";
 import { makeGame, makeGamePlay } from "@test/factories/games";
 import { makePlaylist, makePlaylistReset, makePlaylistTrack } from "@test/factories/playlists";
@@ -31,11 +30,6 @@ async function rejection(statement: Promise<unknown>): Promise<PgError> {
     return ((error as { cause?: unknown }).cause ?? error) as PgError;
   }
   throw new Error("Expected the statement to be rejected");
-}
-
-async function countRows(table: PgTable) {
-  const [{ n }] = await getTestDb().select({ n: count() }).from(table);
-  return n;
 }
 
 async function makeGameRefs() {

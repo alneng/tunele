@@ -1,0 +1,49 @@
+import type { UserGamePlay } from "@/db/repos/gamePlays.repo";
+import { savedGameDataTransformer } from "@/transformers/user-data.transformers";
+import { sampleGuess as guess } from "@test/fixtures/game.fixtures";
+
+function row(overrides: Partial<UserGamePlay>): UserGamePlay {
+  return {
+    gameNumber: 1,
+    source: "main",
+    spotifyPlaylistId: null,
+    score: 1,
+    hasStarted: true,
+    hasFinished: true,
+    guessList: [guess],
+    ...overrides,
+  };
+}
+
+const custom = (spotifyPlaylistId: string, gameNumber: number) =>
+  row({ source: "spotify", spotifyPlaylistId, gameNumber });
+
+describe("savedGameDataTransformer", () => {
+  it("groups rows into main and per-playlist custom arrays, sorted by game number", () => {
+    const rows = [
+      custom("playlistB", 7),
+      row({ gameNumber: 12, score: 4, hasFinished: false, guessList: [] }),
+      custom("playlistA", 3),
+      row({ gameNumber: 2 }),
+      custom("playlistA", 1),
+    ];
+
+    expect(savedGameDataTransformer(rows)).toStrictEqual({
+      main: [
+        { id: 2, score: 1, hasStarted: true, hasFinished: true, guessList: [guess] },
+        { id: 12, score: 4, hasStarted: true, hasFinished: false, guessList: [] },
+      ],
+      custom: {
+        playlistA: [
+          { id: 1, score: 1, hasStarted: true, hasFinished: true, guessList: [guess] },
+          { id: 3, score: 1, hasStarted: true, hasFinished: true, guessList: [guess] },
+        ],
+        playlistB: [{ id: 7, score: 1, hasStarted: true, hasFinished: true, guessList: [guess] }],
+      },
+    });
+  });
+
+  it("gives empty main and custom for no rows", () => {
+    expect(savedGameDataTransformer([])).toStrictEqual({ main: [], custom: {} });
+  });
+});
