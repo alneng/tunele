@@ -1,10 +1,15 @@
+import fs from "node:fs";
+import path from "node:path";
 import { runLoad, runReset } from "../scripts/main-playlist/cli";
+import { failedSessionsInsert, QUERY_ERROR_SECRETS } from "@test/fixtures/query-error.fixtures";
+
+const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
 
 const HOST = "ep-test-123.us-east-2.aws.neon.tech";
 const URL_WITH_SECRET = `postgresql://app:s3cret-pass@${HOST}/neondb`;
 const PLAYLIST_ID = "37i9dQZF1DXcBWIGoYBM5M";
 
-describe("main playlist CLI arguments", () => {
+describe("main playlist CLI", () => {
   const original = process.env.DATABASE_DIRECT_URL;
   let errors: jest.SpyInstance;
   let logs: jest.SpyInstance;
@@ -70,9 +75,20 @@ describe("main playlist CLI arguments", () => {
     expect(fetchPlaylist).not.toHaveBeenCalled();
     expect(logs).not.toHaveBeenCalled();
     const printed = errors.mock.calls.flat().join("\n");
-    expect(printed).toContain(
-      `Usage: DATABASE_DIRECT_URL=<url> tsx scripts/main-playlist/${command}.ts`,
+    expect(printed).toContain(`Usage: DATABASE_DIRECT_URL=<url> yarn main-playlist:${command} `);
+    expect(packageJson.scripts[`main-playlist:${command}`]).toContain(
+      `scripts/main-playlist/${command}.ts`,
     );
     expect(printed).not.toContain("s3cret-pass");
+  });
+
+  it("prints a failed query's code but none of its SQL, parameters or pg message", async () => {
+    const fetchPlaylist = jest.fn().mockRejectedValue(failedSessionsInsert());
+
+    expect(await runLoad([PLAYLIST_ID, "--confirm", HOST], fetchPlaylist)).toBe(1);
+
+    const printed = errors.mock.calls.flat().join("\n");
+    expect(printed).toContain("code 23505");
+    for (const secret of QUERY_ERROR_SECRETS) expect(printed).not.toContain(secret);
   });
 });

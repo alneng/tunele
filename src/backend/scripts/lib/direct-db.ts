@@ -1,16 +1,28 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
-import { buildRepos, type DbExecutor, type Repos } from "@/db/registry";
+import type { DbExecutor } from "@/db/registry";
 import * as schema from "@/db/schema";
+import { UsageError } from "./cli";
 
-/** A mistake in how the script was invoked; the caller prints the message and exits 2. */
-export class UsageError extends Error {}
+type DatabaseTarget = { host: string; database: string };
 
-export type DatabaseTarget = { host: string; database: string };
+// pg copies every query parameter over the URL's own parts, so `?host=` or `?port=` would connect
+// somewhere --confirm never saw. These only tune TLS and the session; Neon's URLs use the first two.
+const ALLOWED_PARAMS = [
+  "sslmode",
+  "channel_binding",
+  "sslrootcert",
+  "connect_timeout",
+  "application_name",
+];
+
+// pg re-encodes a URL with spaces or stray % signs before parsing it, so it could read such a URL
+// differently from the check here.
+const NEEDS_REENCODING = / |%[^a-f0-9]|%[a-f0-9][^a-f0-9]/i;
 
 /**
  * The host and database a connection URL points at, for printing and for the --confirm check.
- * Never echoes the URL itself, which holds the password.
+ * Reads the host the way pg does. Never echoes the URL itself, which holds the password.
  */
 export function databaseTarget(url: string): DatabaseTarget {
   const invalid = new UsageError(
@@ -18,22 +30,32 @@ export function databaseTarget(url: string): DatabaseTarget {
   );
   // URL trims surrounding whitespace but pg does not, so a padded value would pass here and then
   // connect somewhere else.
-  if (url !== url.trim()) throw invalid;
+  if (url !== url.trim() || NEEDS_REENCODING.test(url)) throw invalid;
   let parsed: URL;
+  let host: string;
   try {
     parsed = new URL(url);
+    host = decodeURIComponent(parsed.hostname.replace(/^\[(.+)\]$/, "$1"));
   } catch {
     throw invalid;
   }
   if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
     throw new UsageError("DATABASE_DIRECT_URL must be a postgres:// or postgresql:// URL");
   }
-  return { host: parsed.hostname, database: decodeURIComponent(parsed.pathname.slice(1)) };
+  if ([...parsed.searchParams.keys()].some((key) => !ALLOWED_PARAMS.includes(key))) {
+    throw new UsageError(
+      `DATABASE_DIRECT_URL may only set these query parameters: ${ALLOWED_PARAMS.join(", ")}`,
+    );
+  }
+  // An empty host falls back to PGHOST or localhost, and a path is a Unix socket.
+  if (host === "" || host.includes("/")) {
+    throw new UsageError("DATABASE_DIRECT_URL must name a network host");
+  }
+  return { host, database: decodeURIComponent(parsed.pathname.slice(1)) };
 }
 
 export type DirectDatabase = DatabaseTarget & {
   db: DbExecutor;
-  repos: Repos;
   close: () => Promise<void>;
 };
 
@@ -58,5 +80,5 @@ export function openDirectDatabase(confirmHost: string | undefined): DirectDatab
   // A dropped idle connection would otherwise crash the script with an unhandled "error" event.
   pool.on("error", () => {});
   const db = drizzle(pool, { schema });
-  return { ...target, db, repos: buildRepos(db), close: () => pool.end() };
+  return { ...target, db, close: () => pool.end() };
 }

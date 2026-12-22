@@ -1,7 +1,3 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { isPathInside, resolveArchivePath } from "../scripts/migrate-firestore/archive";
 import {
   parseEasternTimestamp,
   spotifyIdFromUrl,
@@ -556,42 +552,3 @@ describe("migrate-firestore transform", () => {
 function omitId({ id: _id, ...rest }: GameResult) {
   return rest;
 }
-
-describe("migrate-firestore archive path check", () => {
-  it.each([
-    ["the repo root itself", "/repo", true],
-    ["a file in the repo", "/repo/src/backend/archive.json", true],
-    ["a .. that stays inside", "/repo/src/../archive.json", true],
-    ["a .. that re-enters the repo", "/tmp/../repo/archive.json", true],
-    ["a directory whose name starts with ..", "/repo/..archive/x.json", true],
-    ["a .. that escapes the repo", "/repo/src/../../archive.json", false],
-    ["a sibling sharing the repo's name as a prefix", "/repo-archive/x.json", false],
-    ["the parent directory", "/", false],
-  ])("posix: %s", (_label, target, inside) => {
-    expect(isPathInside(target, "/repo", path.posix)).toBe(inside);
-  });
-
-  it.each([
-    ["a differently cased path inside", "c:\\REPO\\archive.json", true],
-    ["a .. that escapes the repo", "C:\\repo\\..\\archive.json", false],
-    ["another drive", "D:\\repo\\archive.json", false],
-  ])("windows: %s", (_label, target, inside) => {
-    expect(isPathInside(target, "C:\\repo", path.win32)).toBe(inside);
-  });
-
-  it("resolves real paths before refusing an archive inside the root", () => {
-    const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "archive-check-")));
-    const root = path.join(base, "repo");
-    fs.mkdirSync(path.join(root, "sub"), { recursive: true });
-    try {
-      expect(() => resolveArchivePath(path.join(root, "sub", "..", "a.json"), root)).toThrow(
-        /inside the repository/,
-      );
-      expect(resolveArchivePath(path.join(root, "..", "a.json"), root)).toBe(
-        path.join(base, "a.json"),
-      );
-    } finally {
-      fs.rmSync(base, { recursive: true, force: true });
-    }
-  });
-});

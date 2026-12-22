@@ -1,5 +1,4 @@
 import { sql } from "drizzle-orm";
-import { buildRepos } from "@/db/registry";
 import type { CliDeps } from "../../scripts/migrate-firestore/cli";
 import { run } from "../../scripts/migrate-firestore/cli";
 import { load } from "../../scripts/migrate-firestore/load";
@@ -188,7 +187,6 @@ describe("migrate-firestore CLI", () => {
         host: "db.test",
         database: "test",
         db: getTestDb(),
-        repos: buildRepos(getTestDb()),
         close,
       }),
       readFirestore: async () => source,
@@ -222,6 +220,7 @@ describe("migrate-firestore CLI", () => {
     const printed = output();
     expect(printed).toContain("Target: db.test/test");
     expect(printed).toContain("Validation: passed");
+    expect(printed).toMatch(/\nCommitted\.$/);
     expect(printed).toContain(`playlist=plDup position=2 spotifyId=${sid("x")}`);
     for (const secret of [
       "@example.com",
@@ -246,6 +245,7 @@ describe("migrate-firestore CLI", () => {
     expect(await run(argv, cliDeps)).toBe(1);
 
     expect(output()).toContain("Validation: FAILED");
+    expect(output()).toMatch(/\nRolled back: the database is unchanged\.$/);
     expect(output()).toContain(
       `playlist=plNull position=0 spotifyId=${sid("m3")}: eligible in Postgres only`,
     );
