@@ -17,7 +17,7 @@ router.get("/allSongs", MainGameController.getAllSongs);
 router.post(
   "/stats",
   isValidTimezoneString("timeZone"),
-  body("score").isInt({ min: 0, max: 6 }),
+  body("score").isInt({ min: 0, max: 6 }).toInt(),
   validateInputs,
   MainGameController.postStats,
 );
