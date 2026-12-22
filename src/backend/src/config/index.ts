@@ -27,6 +27,15 @@ interface AppConfig {
     url: string;
   };
 
+  database: {
+    url: string;
+  };
+
+  neon: {
+    apiKey?: string;
+    projectId?: string;
+  };
+
   session: {
     encryptionKey: string;
     ttlSeconds: number;
@@ -115,6 +124,8 @@ function loadTestConfig(): AppConfig {
     firebase: { serviceAccountKey: "{}" },
     googleOAuth: { clientId: "", clientSecret: "", redirectUri: "" },
     redis: { url: "redis://localhost:6379" },
+    database: { url: "postgres://postgres:postgres@localhost:5432/tunele_test" },
+    neon: {},
     session: { encryptionKey: TEST_ENCRYPTION_KEY, ttlSeconds: 604800 },
     rateLimit: { windowMs: 60_000, max: 20, authWindowMs: 600_000, authMax: 20 },
     grafana: { lokiHost: "", lokiUser: "", lokiToken: "" },
@@ -153,6 +164,15 @@ function loadConfig(): AppConfig {
 
     redis: {
       url: requireEnv("REDIS_URL"),
+    },
+
+    database: {
+      url: requireEnv("DATABASE_URL"),
+    },
+
+    neon: {
+      apiKey: env("NEON_API_KEY"),
+      projectId: env("NEON_PROJECT_ID"),
     },
 
     session: {
