@@ -33,4 +33,8 @@ export function withTransaction<T>(fn: (txRepos: Repos) => Promise<T>): Promise<
   return db.transaction((tx) => fn(buildRepos(tx)));
 }
 
+export function closeDatabase(): Promise<void> {
+  return pool.end();
+}
+
 export type { DbExecutor, Repos };

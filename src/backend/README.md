@@ -46,6 +46,12 @@ docker exec -it tunele-postgres-dev psql -U postgres
 
 Docker Desktop must be running on Windows, both for `yarn dev` and for the integration tests.
 
+To stop Redis and Postgres when you're done:
+
+```bash
+yarn dev:stop
+```
+
 ### Database migrations
 
 The Drizzle schema in `src/db/schema/` is the source of truth. drizzle-kit generates the SQL in `src/db/migrations/` from it.
@@ -56,11 +62,16 @@ The Drizzle schema in `src/db/schema/` is the source of truth. drizzle-kit gener
 
 CI fails a pull request whose schema and migrations disagree. Each migration must also work with the release before it, because the previous pod keeps serving while CI migrates.
 
-To stop Redis and Postgres when you're done:
+### Tests
 
-```bash
-yarn dev:stop
-```
+`yarn workspace backend test` runs two Jest projects in sequence:
+
+| Project     | Files                                        | Script      | Database                                                                                                                                             |
+| ----------- | -------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| unit        | `tests/**/*.test.ts`, except `*.int.test.ts` | `test:unit` | None. Mock `@/db` with `mockRepos()` from `tests/helpers/mockRepos.ts`.                                                                              |
+| integration | `tests/**/*.int.test.ts`                     | `test:int`  | One throwaway `postgres:18-alpine` container, started through Testcontainers with the migrations applied. Every table is truncated before each test. |
+
+To run one file, pass its path to the project's script, for example `yarn workspace backend test:int tests/integration/schema.int.test.ts`; `test` always runs everything. Integration files run one at a time because they share the database. Every table is truncated before each test, so seed data in `beforeEach`, not `beforeAll`. Docker must be running for `test` and `test:int`. The test-database guard accepts only a container on the local host, so integration tests don't run inside a devcontainer or a containerized CI job. `yarn workspace backend test:watch` watches the unit project.
 
 ### Smoke-testing the production image locally
 
