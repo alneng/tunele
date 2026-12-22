@@ -67,6 +67,9 @@ describe("startNeonUsagePolling", () => {
     expect((init?.headers as Record<string, string>).Authorization).toBe(`Bearer ${API_KEY}`);
     expect(await gaugeValue("tunele_neon_compute_time_seconds")).toBe(1200);
     expect(await gaugeValue("tunele_neon_data_transfer_bytes")).toBe(5000);
+    expect(await gaugeValue("tunele_neon_last_poll_success_timestamp_seconds")).toBe(
+      Date.now() / 1000,
+    );
 
     await advance(15 * MINUTE - 1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -101,6 +104,7 @@ describe("startNeonUsagePolling", () => {
 
     stop = startNeonUsagePolling(CREDENTIALS);
     await flush();
+    const firstSuccess = Date.now() / 1000;
     await advance(15 * MINUTE);
 
     expect(await gaugeValue("tunele_neon_compute_time_seconds")).toBe(3000);
@@ -110,6 +114,8 @@ describe("startNeonUsagePolling", () => {
 
     expect(await gaugeValue("tunele_neon_compute_time_seconds")).toBe(3000);
     expect(await gaugeValue("tunele_neon_data_transfer_bytes")).toBe(8000);
+    // Neither the failed poll nor the partial one counts as a success.
+    expect(await gaugeValue("tunele_neon_last_poll_success_timestamp_seconds")).toBe(firstSuccess);
   });
 
   it("warns at most once an hour and never logs the API key", async () => {

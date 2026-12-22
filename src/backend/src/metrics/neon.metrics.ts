@@ -15,6 +15,13 @@ const dataTransferBytes = m.gauge(
   "Neon egress used this billing period in bytes",
 );
 
+// The counters above keep their last value when polling breaks, so alerting on them alone would
+// go quiet; alert on this going stale too.
+const lastSuccessSeconds = m.gauge(
+  "last_poll_success_timestamp_seconds",
+  "Unix time of the last poll that updated both Neon usage gauges",
+);
+
 // Neon refreshes these counters about every 15 minutes, so polling faster only spends API quota.
 // The project endpoint is control-plane only and never wakes a suspended compute.
 const POLL_INTERVAL_MS = 15 * 60 * 1000;
@@ -26,8 +33,10 @@ export interface NeonCredentials {
   projectId: string;
 }
 
-function setIfNumber(gauge: Gauge, value: unknown): void {
-  if (typeof value === "number" && Number.isFinite(value)) gauge.set(value);
+function setIfNumber(gauge: Gauge, value: unknown): boolean {
+  if (typeof value !== "number" || !Number.isFinite(value)) return false;
+  gauge.set(value);
+  return true;
 }
 
 /**
@@ -63,7 +72,11 @@ export function startNeonUsagePolling(credentials: NeonCredentials = config.neon
       return warn("network_error");
     }
 
-    if (!res.ok) return warn(res.status);
+    if (!res.ok) {
+      // An unread body keeps its connection busy until it is collected.
+      res.body?.cancel().catch(() => {});
+      return warn(res.status);
+    }
 
     let project: Record<string, unknown> | undefined;
     try {
@@ -73,8 +86,9 @@ export function startNeonUsagePolling(credentials: NeonCredentials = config.neon
     }
     if (!project || typeof project !== "object") return warn("invalid_body");
 
-    setIfNumber(computeTimeSeconds, project.compute_time_seconds);
-    setIfNumber(dataTransferBytes, project.data_transfer_bytes);
+    const computeSet = setIfNumber(computeTimeSeconds, project.compute_time_seconds);
+    const transferSet = setIfNumber(dataTransferBytes, project.data_transfer_bytes);
+    if (computeSet && transferSet) lastSuccessSeconds.set(Date.now() / 1000);
   };
 
   void poll();
