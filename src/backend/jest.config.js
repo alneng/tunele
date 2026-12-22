@@ -1,6 +1,9 @@
 const shared = {
   preset: "ts-jest",
   testEnvironment: "node",
+  // testMatch globs stay relative: on Windows <rootDir> expands with backslashes, which glob
+  // matching reads as escapes, so paths under a dot-directory (such as a worktree) never match.
+  roots: ["<rootDir>/tests"],
   moduleNameMapper: {
     "^@/(.*)$": "<rootDir>/src/$1",
     "^@test/(.*)$": "<rootDir>/tests/$1",
@@ -12,13 +15,13 @@ export default {
     {
       ...shared,
       displayName: "unit",
-      testMatch: ["<rootDir>/tests/**/*.test.ts"],
+      testMatch: ["**/*.test.ts"],
       testPathIgnorePatterns: ["/node_modules/", "\\.int\\.test\\.ts$"],
     },
     {
       ...shared,
       displayName: "integration",
-      testMatch: ["<rootDir>/tests/**/*.int.test.ts"],
+      testMatch: ["**/*.int.test.ts"],
       // Project-level globalSetup runs only when this project has tests to run, so unit-only
       // runs never start a container.
       globalSetup: "<rootDir>/tests/integration/globalSetup.ts",
