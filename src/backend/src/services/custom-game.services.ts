@@ -1,121 +1,78 @@
-import { HttpException } from "@/utils/errors.utils";
-import db from "@/lib/firebase";
-import {
-  refreshPlaylist,
-  getExistingGameTrack,
-  chooseNewGameTrack,
-} from "@/utils/custom-game.utils";
-import { tracksTransformer, gameTrackTransformer } from "@/transformers/track.transformers";
-import { FirebaseCustomPlaylist, FirebaseGameTrack, GameTrack, Track } from "@/types";
+import { repos } from "@/db";
 import Logger from "@/lib/logger";
-import { fetchPlaylist } from "@/utils/spotify.utils";
 import { RedisService } from "@/lib/redis.service";
+import { gameTrackTransformer, gameWithTrackTransformer } from "@/transformers/track.transformers";
+import { GameTrack, Track } from "@/types";
+import { refreshPlaylist } from "@/utils/custom-game.utils";
+import { HttpException } from "@/utils/errors.utils";
+import { chooseNewGameTrack } from "@/utils/game-selection.utils";
 import { CacheKeys } from "@/utils/redis.utils";
+import { fetchPlaylist } from "@/utils/spotify.utils";
+
+const CACHE_TTL_SECONDS = 24 * 60 * 60;
 
 export default class CustomGameService {
   /**
-   * Gets the daily song
-   *
-   * @param playlistId the id of the custom playlist
-   * @param timeZone the user's time zone
-   * @param refreshFlag if playlist should be updated with new songs from Spotify api
-   * @returns the daily song
+   * Gets the playlist's game for `localDate` ("yyyy-MM-dd"), creating it if needed. The playlist is
+   * stored or refreshed from Spotify first when it is unknown, its snapshot changed, or
+   * `refreshFlag` is set.
    */
   static async getDailySong(
-    playlistId: string,
+    spotifyPlaylistId: string,
     localDate: string,
     refreshFlag: boolean,
   ): Promise<GameTrack> {
-    // Check if the track is cached in Redis
-    const track = await RedisService.getJSON<FirebaseGameTrack>(
-      CacheKeys.PLAYLIST_GAME_TRACK(playlistId, localDate),
-    );
-    if (track) return gameTrackTransformer(track);
+    const cacheKey = CacheKeys.PLAYLIST_GAME_TRACK(spotifyPlaylistId, localDate);
+    const cached = await RedisService.getJSON<GameTrack>(cacheKey);
+    if (cached) return gameTrackTransformer(cached);
 
-    // If not cached, fetch the playlist
-    const spotifyPlaylist = await fetchPlaylist(playlistId);
-    let playlist = await db.getDocument<FirebaseCustomPlaylist>("customPlaylists", playlistId);
-
-    // If the playlist does not exist or needs to be refreshed, refresh it
+    const spotifyPlaylist = await fetchPlaylist(spotifyPlaylistId);
+    let playlist = await repos.playlists.getBySpotifyId(spotifyPlaylistId);
     if (!playlist || refreshFlag || spotifyPlaylist.snapshot_id !== playlist.spotifySnapshotId) {
-      playlist = await refreshPlaylist(playlistId, playlist, refreshFlag);
+      playlist = await refreshPlaylist(spotifyPlaylistId, playlist);
     }
 
-    // If the playlist already has a game track for the local date, return it
-    const gameTrack = getExistingGameTrack(playlist, localDate);
-    if (gameTrack) {
-      // Cache the new game track in Redis
-      await RedisService.setJSON<FirebaseGameTrack>(
-        CacheKeys.PLAYLIST_GAME_TRACK(playlistId, localDate),
-        gameTrack,
-        24 * 60 * 60, // Cache for 24 hours
-      );
-      return gameTrackTransformer(gameTrack);
-    }
+    const game =
+      (await repos.games.getByDate(playlist.id, localDate)) ??
+      (await chooseNewGameTrack(playlist.id, localDate));
+    const gameTrack = gameWithTrackTransformer(game);
 
-    // If no existing game track, choose a new one
-    const newGameTrack = await chooseNewGameTrack(playlistId, playlist, localDate);
+    await RedisService.setJSON(cacheKey, gameTrack, CACHE_TTL_SECONDS);
+    return gameTrack;
+  }
 
-    // Cache the new game track in Redis
-    await RedisService.setJSON<FirebaseGameTrack>(
-      CacheKeys.PLAYLIST_GAME_TRACK(playlistId, localDate),
-      newGameTrack,
-      24 * 60 * 60, // Cache for 24 hours
-    );
+  /** The playlist's tracks in playlist order, or none when the playlist has never been played. */
+  static async getAllSongs(spotifyPlaylistId: string): Promise<Track[]> {
+    const cacheKey = CacheKeys.PLAYLIST_TRACKLIST(spotifyPlaylistId);
+    const cached = await RedisService.getJSON<Track[]>(cacheKey);
+    if (cached) return cached;
 
-    // Return the new game track
-    return gameTrackTransformer(newGameTrack);
+    const playlist = await repos.playlists.getBySpotifyId(spotifyPlaylistId);
+    if (!playlist) return [];
+
+    const tracklist = await repos.playlists.listTracks(playlist.id);
+    await RedisService.setJSON(cacheKey, tracklist, CACHE_TTL_SECONDS);
+    return tracklist;
   }
 
   /**
-   * Gets all of the songs in the database
+   * Counts one finish with `score` (an integer from 0 to 6) for the playlist's game on `localDate`.
    *
-   * @param playlistId the id of the custom playlist
-   * @returns List of song objects {song: String, artists: String[]}
+   * @throws HttpException 400 when the playlist or its game for the date doesn't exist
    */
-  static async getAllSongs(playlistId: string): Promise<Track[]> {
-    const allTracks = await db.getDocument<FirebaseCustomPlaylist>("customPlaylists", playlistId);
-
-    if (!allTracks) return [];
-    return tracksTransformer(allTracks.tracklist);
-  }
-
-  /**
-   * Post game stats to database
-   *
-   * @param playlistId the id of the custom playlist
-   * @param timeZone the user's time zone
-   * @param score the user's score
-   * @throws HttpException if stats update fails
-   * @returns status of post
-   */
-  static async postStats(playlistId: string, localDate: string, score: number) {
-    const playlistObject: FirebaseCustomPlaylist | null = await db.getDocument(
-      "customPlaylists",
-      playlistId,
-    );
-    if (!playlistObject) throw Error("Playlist not found");
-
-    try {
-      let foundTrack = false;
-      for (const track of playlistObject.gameTracks) {
-        if (track.date === localDate) {
-          track.totalPlays = track.totalPlays + 1;
-          track.stats[score] = track.stats[score] + 1;
-
-          foundTrack = true;
-          await db.updateDocument("customPlaylists", playlistId, playlistObject);
-          return { success: true };
-        }
-      }
-      if (!foundTrack) throw Error();
-    } catch (error) {
+  static async postStats(spotifyPlaylistId: string, localDate: string, score: number) {
+    const playlist = await repos.playlists.getBySpotifyId(spotifyPlaylistId);
+    const counted =
+      playlist !== null && (await repos.games.incrementStats(playlist.id, localDate, score));
+    if (!counted) {
       Logger.error("Failed to post stats", {
-        error,
-        method: CustomGameService.postStats.name,
-        data: { playlistId, localDate, score, playlistObject },
+        spotifyPlaylistId,
+        playlistId: playlist?.id,
+        localDate,
+        score,
       });
       throw new HttpException(400, "Failed to post stats");
     }
+    return { success: true };
   }
 }
