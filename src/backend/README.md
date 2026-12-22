@@ -33,12 +33,20 @@ The backend uses **OpenID Connect (OIDC)** for user authentication with Google. 
 ```bash
 # From repository root
 yarn install
-yarn dev # Starts Redis (Docker), backend with hot reload, and frontend
+yarn dev # Starts Redis and Postgres (Docker), backend with hot reload, and frontend
 ```
 
-`yarn dev` uses `docker compose up -d --wait` to boot Redis and wait until it is healthy before starting the API with `tsx watch`. Changes to source files are picked up automatically without any rebuild.
+`yarn dev` uses `docker compose up -d --wait` to boot Redis and Postgres and wait until both are healthy before starting the API with `tsx watch`. Changes to source files are picked up automatically without any rebuild.
 
-To stop Redis when you're done:
+Local Postgres listens on `localhost:5432` with user, password and database `postgres`. Its data persists in the `postgres-data` Docker volume. Point both `DATABASE_URL` and `DATABASE_DIRECT_URL` in `.env` at it, as `.env.example` shows. To open a shell:
+
+```bash
+docker exec -it tunele-postgres-dev psql -U postgres
+```
+
+Docker Desktop must be running on Windows, both for `yarn dev` and for the integration tests.
+
+To stop Redis and Postgres when you're done:
 
 ```bash
 yarn dev:stop
@@ -139,10 +147,10 @@ Configure these in your repository settings:
 
 #### Compose Files
 
-| File                       | Purpose                         | Services                        |
-| -------------------------- | ------------------------------- | ------------------------------- |
-| `docker-compose.dev.yml`   | Dev dependencies (hot reload)   | Redis only (port 6379 exposed)  |
-| `docker-compose.local.yml` | Local smoke-test (mirrors prod) | API + Redis (port 6379 exposed) |
+| File                       | Purpose                         | Services                                        |
+| -------------------------- | ------------------------------- | ----------------------------------------------- |
+| `docker-compose.dev.yml`   | Dev dependencies (hot reload)   | Redis (port 6379) and Postgres (port 5432)      |
+| `docker-compose.local.yml` | Local smoke-test (mirrors prod) | API, Redis (port 6379) and Postgres (port 5432) |
 
 Production and preview environments are deployed via k8s manifests in `k8s/overlays/`.
 
