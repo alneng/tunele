@@ -10,6 +10,7 @@ import { correlationMiddleware } from "@/middleware/correlation.middleware";
 import config from "@/config";
 import apiRouter from "@/api";
 import { connectToRedisWithRetry, gracefulShutdown } from "@/utils/server.utils";
+import { startNeonUsagePolling } from "@/metrics/neon.metrics";
 
 const app = express();
 
@@ -36,6 +37,7 @@ app.use(errorHandler);
 const { port } = config;
 app.listen(port, "0.0.0.0", async () => {
   Logger.info(`API running at http://localhost:${port}`);
+  startNeonUsagePolling();
 
   try {
     await connectToRedisWithRetry();
