@@ -232,7 +232,9 @@ class Transformer {
     });
 
     let updatedAt: Date | null = createdAt;
-    if (playlist.updatedAt === undefined) {
+    // Some documents hold an empty string; it only ranks the playlist's track metadata, so an absent
+    // value falls back to createdAt rather than stopping the run.
+    if (playlist.updatedAt === undefined || playlist.updatedAt === "") {
       this.report.fallbacks.push({
         table: "tracks",
         reason: "updatedAt missing; ranked the playlist by createdAt",

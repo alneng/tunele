@@ -803,17 +803,17 @@ describe("migrate-firestore transform", () => {
         { table: "sessions", reason: "session id is not a UUID", ref: { userSub: "sub-a" } },
       ],
     },
-    {
-      case: "a custom playlist without updatedAt",
-      source: inPlaylist({ updatedAt: undefined }),
+    ...[undefined, ""].map((updatedAt) => ({
+      case: `a custom playlist with updatedAt ${JSON.stringify(updatedAt) ?? "absent"}`,
+      source: inPlaylist({ updatedAt }),
       fallbacks: [
         {
-          table: "tracks",
+          table: "tracks" as const,
           reason: "updatedAt missing; ranked the playlist by createdAt",
           ref: { playlist: "plA" },
         },
       ],
-    },
+    })),
   ];
 
   it.each(issueCases)("reports $case", ({ source, fatal = [], dropped = [], fallbacks = [] }) => {
