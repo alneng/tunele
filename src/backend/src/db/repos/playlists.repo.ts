@@ -1,28 +1,52 @@
 import { and, asc, count, eq, gte, max, notExists, sql } from "drizzle-orm";
-import { games, playlistResets, playlists, playlistTracks, tracks } from "@/db/schema";
+import { chunks, excluded } from "@/db/batch";
 import type { DbExecutor } from "@/db/registry";
+import { games, playlistResets, playlists, playlistTracks, tracks } from "@/db/schema";
 
-// Postgres caps a statement at 65,535 bound parameters; each position row binds three.
-const INSERT_CHUNK_SIZE = 1000;
+export type Playlist = typeof playlists.$inferSelect;
 
-// Only a found id is kept, so a main row created after a miss is still picked up.
-let mainPlaylistIdMemo: number | null = null;
+// Keyed by executor so a transaction, or a script bound to another database, never sees an ID
+// another connection read. Only a found ID is kept, so a main row created after a miss is still
+// picked up.
+let mainPlaylistIds = new WeakMap<DbExecutor, number>();
 
 export function clearMainPlaylistIdMemo() {
-  mainPlaylistIdMemo = null;
+  mainPlaylistIds = new WeakMap();
 }
 
-export type CandidateTrack = Pick<
-  typeof tracks.$inferSelect,
-  | "id"
-  | "spotifyId"
-  | "previewUrl"
-  | "previewUnavailable"
-  | "song"
-  | "artists"
-  | "albumCover"
-  | "spotifyExternalUrl"
->;
+const candidateTrackColumns = {
+  id: tracks.id,
+  spotifyId: tracks.spotifyId,
+  previewUrl: tracks.previewUrl,
+  previewUnavailable: tracks.previewUnavailable,
+  song: tracks.song,
+  artists: tracks.artists,
+  albumCover: tracks.albumCover,
+  spotifyExternalUrl: tracks.spotifyExternalUrl,
+};
+
+export type CandidateTrack = Pick<typeof tracks.$inferSelect, keyof typeof candidateTrackColumns>;
+
+/**
+ * Locks the playlist row until the transaction ends, serializing everything that reads and then
+ * writes the playlist's tracks, resets or games. Returns false when the playlist doesn't exist.
+ */
+export async function lockPlaylist(tx: DbExecutor, playlistId: number): Promise<boolean> {
+  const [locked] = await tx
+    .select({ id: playlists.id })
+    .from(playlists)
+    .where(eq(playlists.id, playlistId))
+    .for("update");
+  return locked !== undefined;
+}
+
+// clock_timestamp(), not now(): now() is the transaction's start, which can precede a lock wait,
+// so a reset recorded after waiting on another request's game would sort before that game.
+function insertReset(db: DbExecutor, playlistId: number, snapshotId: string | null) {
+  return db
+    .insert(playlistResets)
+    .values({ playlistId, resetAt: sql`clock_timestamp()`, spotifySnapshotId: snapshotId });
+}
 
 /**
  * Every playlist position whose track can be picked: its preview is not known to be missing, and
@@ -61,23 +85,24 @@ export function eligiblePositionsQuery(db: DbExecutor, playlistId: number) {
     );
 }
 
-// Thrown inside the pick transaction to roll back a reset that did not make anything playable.
+// Aborts the pick transaction, discarding any reset it recorded, when nothing is playable.
 class NothingPlayable extends Error {}
 
 export class PlaylistsRepo {
   constructor(private readonly db: DbExecutor) {}
 
   async getMainPlaylistId(): Promise<number | null> {
-    if (mainPlaylistIdMemo !== null) return mainPlaylistIdMemo;
+    const memo = mainPlaylistIds.get(this.db);
+    if (memo !== undefined) return memo;
     const [row] = await this.db
       .select({ id: playlists.id })
       .from(playlists)
       .where(eq(playlists.source, "main"));
-    if (row) mainPlaylistIdMemo = row.id;
+    if (row) mainPlaylistIds.set(this.db, row.id);
     return row?.id ?? null;
   }
 
-  async getBySpotifyId(spotifyPlaylistId: string) {
+  async getBySpotifyId(spotifyPlaylistId: string): Promise<Playlist | null> {
     const [row] = await this.db
       .select()
       .from(playlists)
@@ -85,10 +110,15 @@ export class PlaylistsRepo {
     return row ?? null;
   }
 
-  async create(spotifyPlaylistId: string, snapshotId: string) {
+  /** Creates the playlist, or updates its snapshot when a concurrent request created it first. */
+  async create(spotifyPlaylistId: string, snapshotId: string): Promise<Playlist> {
     const [row] = await this.db
       .insert(playlists)
       .values({ source: "spotify", spotifyPlaylistId, spotifySnapshotId: snapshotId })
+      .onConflictDoUpdate({
+        target: playlists.spotifyPlaylistId,
+        set: { spotifySnapshotId: excluded(playlists.spotifySnapshotId) },
+      })
       .returning();
     return row;
   }
@@ -119,27 +149,13 @@ export class PlaylistsRepo {
   ): Promise<{ track: CandidateTrack; didReset: boolean } | null> {
     try {
       return await this.db.transaction(async (tx) => {
-        // Serializes picks and resets per playlist, so concurrent exhaustion records one reset.
-        const [locked] = await tx
-          .select({ id: playlists.id })
-          .from(playlists)
-          .where(eq(playlists.id, id))
-          .for("update");
-        if (!locked) throw new NothingPlayable();
+        // Concurrent exhausted picks then record one reset between them, not one each.
+        if (!(await lockPlaylist(tx, id))) throw new NothingPlayable();
 
         const draw = async () => {
           const eligible = eligiblePositionsQuery(tx, id).as("eligible");
           const [track] = await tx
-            .select({
-              id: tracks.id,
-              spotifyId: tracks.spotifyId,
-              previewUrl: tracks.previewUrl,
-              previewUnavailable: tracks.previewUnavailable,
-              song: tracks.song,
-              artists: tracks.artists,
-              albumCover: tracks.albumCover,
-              spotifyExternalUrl: tracks.spotifyExternalUrl,
-            })
+            .select(candidateTrackColumns)
             .from(eligible)
             .innerJoin(tracks, eq(tracks.id, eligible.trackId))
             .orderBy(sql`random()`)
@@ -151,9 +167,7 @@ export class PlaylistsRepo {
         if (track) return { track, didReset: false };
         if (!resetAllowed) throw new NothingPlayable();
 
-        await tx
-          .insert(playlistResets)
-          .values({ playlistId: id, resetAt: sql`now()`, spotifySnapshotId: null });
+        await insertReset(tx, id, null);
         const afterReset = await draw();
         if (!afterReset) throw new NothingPlayable();
         return { track: afterReset, didReset: true };
@@ -165,14 +179,15 @@ export class PlaylistsRepo {
   }
 
   async replaceTracks(id: number, trackIds: number[]): Promise<void> {
-    // A savepoint when the caller already holds a transaction; either way no partial list survives.
     await this.db.transaction(async (tx) => {
+      // Without the lock, a concurrent replace's DELETE misses rows this one inserts, and its
+      // INSERT then collides on the position key.
+      await lockPlaylist(tx, id);
       await tx.delete(playlistTracks).where(eq(playlistTracks.playlistId, id));
-      for (let start = 0; start < trackIds.length; start += INSERT_CHUNK_SIZE) {
-        const rows = trackIds
-          .slice(start, start + INSERT_CHUNK_SIZE)
-          .map((trackId, i) => ({ playlistId: id, position: start + i, trackId }));
-        await tx.insert(playlistTracks).values(rows);
+      for (const [start, chunk] of chunks(trackIds)) {
+        await tx
+          .insert(playlistTracks)
+          .values(chunk.map((trackId, i) => ({ playlistId: id, position: start + i, trackId })));
       }
     });
   }
@@ -187,8 +202,6 @@ export class PlaylistsRepo {
   }
 
   async recordReset(id: number, snapshotId: string | null): Promise<void> {
-    await this.db
-      .insert(playlistResets)
-      .values({ playlistId: id, resetAt: sql`now()`, spotifySnapshotId: snapshotId });
+    await insertReset(this.db, id, snapshotId);
   }
 }

@@ -1,10 +1,10 @@
-import { count, eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { DateTime } from "luxon";
 import pg from "pg";
 import type { DbExecutor } from "@/db/registry";
 import { GamesRepo } from "@/db/repos/games.repo";
 import { games } from "@/db/schema";
-import { getTestDb } from "@test/helpers/pg";
+import { countRows, getTestDb, waitUntilBlockedBy } from "@test/helpers/pg";
 import { makeGame } from "@test/factories/games";
 import { makePlaylist } from "@test/factories/playlists";
 import { makeTrack } from "@test/factories/tracks";
@@ -19,24 +19,8 @@ function datesFrom(start: string, n: number) {
   );
 }
 
-async function countGames(playlistId: number) {
-  const [{ n }] = await getTestDb()
-    .select({ n: count() })
-    .from(games)
-    .where(eq(games.playlistId, playlistId));
-  return n;
-}
-
-async function waitUntilBlockedBy(pid: number, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const { rows } = await getTestDb().execute<{ blocked: boolean }>(
-      sql`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))) AS blocked`,
-    );
-    if (rows[0].blocked) return;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error(`No backend waited on pid ${pid} within ${timeoutMs} ms`);
+function countGames(playlistId: number) {
+  return countRows(games, eq(games.playlistId, playlistId));
 }
 
 describe("GamesRepo", () => {

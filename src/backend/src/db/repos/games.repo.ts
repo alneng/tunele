@@ -1,6 +1,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { DbExecutor } from "@/db/registry";
-import { games, playlists, tracks } from "@/db/schema";
+import { lockPlaylist } from "@/db/repos/playlists.repo";
+import { games, tracks } from "@/db/schema";
 
 export type GameWithTrack = {
   id: number;
@@ -67,11 +68,7 @@ export class GamesRepo {
       // MAX + 1, and ON CONFLICT covers only the date, so all but one would violate
       // games_playlist_number. Holding the playlist row makes each INSERT start after the
       // previous one commits, so it sees that game's number.
-      await tx
-        .select({ id: playlists.id })
-        .from(playlists)
-        .where(eq(playlists.id, playlistId))
-        .for("update");
+      await lockPlaylist(tx, playlistId);
 
       const inserted = await tx
         .insert(games)
@@ -81,6 +78,8 @@ export class GamesRepo {
           gameDate: date,
           trackId,
           previewUrl,
+          // The statement's own time, so games and resets order by when they took the lock.
+          createdAt: sql`clock_timestamp()`,
         })
         .onConflictDoNothing({ target: [games.playlistId, games.gameDate] })
         .returning({ id: games.id });

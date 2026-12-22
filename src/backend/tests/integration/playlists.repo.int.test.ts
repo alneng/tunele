@@ -1,11 +1,11 @@
-import { asc, count, eq } from "drizzle-orm";
-import { playlistResets, playlists, playlistTracks } from "@/db/schema";
+import { asc, eq } from "drizzle-orm";
 import {
   clearMainPlaylistIdMemo,
   eligiblePositionsQuery,
   PlaylistsRepo,
 } from "@/db/repos/playlists.repo";
-import { getTestDb } from "@test/helpers/pg";
+import { playlistResets, playlists, playlistTracks } from "@/db/schema";
+import { countRows, dbNow, getTestDb } from "@test/helpers/pg";
 import { setupMainPlaylist } from "@test/helpers/setupMainPlaylist";
 import { makeGame } from "@test/factories/games";
 import { makePlaylist, makePlaylistReset, makePlaylistTrack } from "@test/factories/playlists";
@@ -24,12 +24,8 @@ async function eligible(playlistId: number) {
   return rows.sort((a, b) => a.position - b.position);
 }
 
-async function countResets(playlistId: number) {
-  const [{ n }] = await getTestDb()
-    .select({ n: count() })
-    .from(playlistResets)
-    .where(eq(playlistResets.playlistId, playlistId));
-  return n;
+function countResets(playlistId: number) {
+  return countRows(playlistResets, eq(playlistResets.playlistId, playlistId));
 }
 
 async function positions(playlistId: number) {
@@ -260,6 +256,7 @@ describe("playlist rows", () => {
     await makePlaylist();
     expect(await repo().getMainPlaylistId()).toBeNull();
 
+    // A main row with ID 1 would pass even if the cache survived truncation's ID restart.
     const main = await setupMainPlaylist();
     expect(main.id).not.toBe(1);
     expect(await repo().getMainPlaylistId()).toBe(main.id);
@@ -293,11 +290,35 @@ describe("playlist rows", () => {
     });
   });
 
+  it("getMainPlaylistId keeps no ID read inside a transaction that rolled back", async () => {
+    const rolledBack = new Error("roll back");
+    await expect(
+      getTestDb().transaction(async (tx) => {
+        await tx.insert(playlists).values({ source: "main" });
+        expect(await new PlaylistsRepo(tx).getMainPlaylistId()).not.toBeNull();
+        throw rolledBack;
+      }),
+    ).rejects.toBe(rolledBack);
+
+    expect(await repo().getMainPlaylistId()).toBeNull();
+  });
+
+  it("create returns one row to concurrent first loads, keeping a snapshot from one of them", async () => {
+    const snapshots = ["snap-a", "snap-b", "snap-c", "snap-d", "snap-e"];
+
+    const created = await Promise.all(snapshots.map((snap) => repo().create("c".repeat(22), snap)));
+
+    expect(new Set(created.map((row) => row.id)).size).toBe(1);
+    expect(await countRows(playlists)).toBe(1);
+    expect(snapshots).toContain((await repo().getBySpotifyId("c".repeat(22)))!.spotifySnapshotId);
+  });
+
   it("recordReset stores the snapshot at the current time", async () => {
     const playlist = await makePlaylist();
-    const before = Date.now();
+    const before = await dbNow();
 
     await repo().recordReset(playlist.id, "snap-1");
+    const after = await dbNow();
 
     const rows = await getTestDb()
       .select()
@@ -305,6 +326,37 @@ describe("playlist rows", () => {
       .where(eq(playlistResets.playlistId, playlist.id));
     expect(rows).toHaveLength(1);
     expect(rows[0].spotifySnapshotId).toBe("snap-1");
-    expect(Math.abs(rows[0].resetAt.getTime() - before)).toBeLessThan(60_000);
+    expect(rows[0].resetAt.getTime()).toBeGreaterThanOrEqual(before.getTime());
+    expect(rows[0].resetAt.getTime()).toBeLessThanOrEqual(after.getTime());
+  });
+});
+
+describe("concurrency", () => {
+  it("records one reset when concurrent picks find the playlist exhausted", async () => {
+    const playlist = await makePlaylist();
+    const track = await makeTrack();
+    await makePlaylistTrack(playlist.id, 0, track.id);
+    await makeGame({ playlistId: playlist.id, trackId: track.id });
+
+    const picks = await Promise.all(
+      Array.from({ length: 8 }, () => repo().pickCandidate(playlist.id, true)),
+    );
+
+    expect(picks.every((pick) => pick?.track.id === track.id)).toBe(true);
+    expect(picks.filter((pick) => pick?.didReset)).toHaveLength(1);
+    expect(await countResets(playlist.id)).toBe(1);
+  });
+
+  it("replaceTracks lets concurrent replaces of one playlist all succeed", async () => {
+    const playlist = await makePlaylist();
+    const trackIds = await Promise.all(
+      Array.from({ length: 5 }, async () => (await makeTrack()).id),
+    );
+    const lists = trackIds.map((_, i) => [...trackIds.slice(i), ...trackIds.slice(0, i)]);
+
+    await Promise.all(lists.map((list) => repo().replaceTracks(playlist.id, list)));
+
+    const final = (await positions(playlist.id)).map((row) => row.trackId);
+    expect(lists).toContainEqual(final);
   });
 });
