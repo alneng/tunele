@@ -1,4 +1,3 @@
-import type { LoadSummary } from "./load";
 import type { IssueRef, TransformReport } from "./types";
 import { CHECKS, type ValidationResult } from "./validate";
 
@@ -60,12 +59,6 @@ export function formatReport(report: TransformReport, verbose: boolean): string 
   for (const issue of report.fatal) lines.push(`  ${issue.kind}: ${formatRef(issue.ref)}`);
 
   return lines.join("\n").trimStart();
-}
-
-export function formatLoadSummary(summary: LoadSummary): string {
-  return ["Loaded rows", ...Object.entries(summary).map(([table, n]) => `  ${table}: ${n}`)].join(
-    "\n",
-  );
 }
 
 /** Names failing rows by natural key and differing fields by name; never prints values. */

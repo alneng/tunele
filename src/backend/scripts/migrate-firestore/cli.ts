@@ -1,20 +1,20 @@
 import { parseArgs } from "node:util";
 import { runCommand, UsageError } from "../lib/cli";
 import type { DirectDatabase } from "../lib/direct-db";
-import { load, type LoadSummary } from "./load";
-import { formatLoadSummary, formatReport, formatValidation } from "./report";
+import { load } from "./load";
+import { formatReport, formatValidation } from "./report";
 import { transform } from "./transform";
 import type { FirestoreExport } from "./types";
 import { validate, type ValidationResult } from "./validate";
 
 export const USAGE = [
-  "Usage:",
-  "  tsx scripts/migrate-firestore/index.ts --dry-run --archive <file outside the repo> [--verbose]",
-  "  DATABASE_DIRECT_URL=... tsx scripts/migrate-firestore/index.ts --archive <file outside the repo> --confirm <database host> [--verbose]",
+  "Usage, from src/backend:",
+  "  FIREBASE_SERVICE_ACCOUNT_KEY=<key JSON> yarn backfill --dry-run --archive <new file outside any git checkout> [--verbose]",
+  "  FIREBASE_SERVICE_ACCOUNT_KEY=<key JSON> DATABASE_DIRECT_URL=<url> yarn backfill --archive <new file outside any git checkout> --confirm <database host> [--verbose]",
 ].join("\n");
 
 export type CliDeps = {
-  openDatabase: (confirmHost: string) => DirectDatabase;
+  openDatabase: (confirmHost: string | undefined) => DirectDatabase;
   readFirestore: () => Promise<FirestoreExport>;
   /** Returns the real archive path, or throws when it is unsafe. */
   resolveArchivePath: (file: string) => string;
@@ -25,10 +25,7 @@ export type CliDeps = {
 };
 
 class ValidationFailed extends Error {
-  constructor(
-    readonly summary: LoadSummary,
-    readonly validation: ValidationResult,
-  ) {
+  constructor(readonly validation: ValidationResult) {
     super("validation failed");
   }
 }
@@ -57,19 +54,18 @@ async function backfill(argv: string[], deps: CliDeps): Promise<number> {
   const verbose = values.verbose === true;
 
   if (!values.archive) throw new UsageError("--archive <file> is required.");
-  if (!dryRun && !values.confirm) {
-    throw new UsageError("--confirm <database host> is required to load.");
-  }
 
   // Check the path before reading Firestore, so a bad path fails without touching the source.
   const archivePath = deps.resolveArchivePath(values.archive);
 
   let database: DirectDatabase | null = null;
   if (!dryRun) {
-    database = deps.openDatabase(values.confirm!);
+    database = deps.openDatabase(values.confirm);
     deps.log(`Target: ${database.host}/${database.database}`);
   }
 
+  // Printed on every exit from here on, so the operator always knows whether the database changed.
+  let outcome = database ? "Nothing was loaded." : "Dry run: nothing was written to the database.";
   try {
     const started = Date.now();
     const now = deps.now();
@@ -82,26 +78,26 @@ async function backfill(argv: string[], deps: CliDeps): Promise<number> {
     if (result.report.fatal.length > 0) return 1;
     if (database === null) return 0;
 
-    let summary: LoadSummary;
+    outcome = "Rolled back: the database is unchanged.";
     let validation: ValidationResult;
     try {
-      ({ summary, validation } = await database.db.transaction(async (tx) => {
-        const summary = await load(tx, result.rows);
+      validation = await database.db.transaction(async (tx) => {
+        await load(tx, result.rows);
         const validation = await validate(tx, source, result);
-        if (!validation.ok) throw new ValidationFailed(summary, validation);
-        return { summary, validation };
-      }));
+        if (!validation.ok) throw new ValidationFailed(validation);
+        return validation;
+      });
+      outcome = "Committed.";
     } catch (error) {
       if (!(error instanceof ValidationFailed)) throw error;
-      ({ summary, validation } = error);
+      validation = error.validation;
     }
 
-    deps.log(`\n${formatLoadSummary(summary)}`);
     deps.log(`\n${formatValidation(validation)}`);
-    if (!validation.ok) deps.log("Rolled back: the database is unchanged.");
     deps.log(`\nElapsed: ${((Date.now() - started) / 1000).toFixed(1)} s`);
     return validation.ok ? 0 : 1;
   } finally {
+    deps.log(`\n${outcome}`);
     await database?.close();
   }
 }

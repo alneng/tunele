@@ -9,10 +9,14 @@ import {
   resetMainPlaylist,
 } from "./main-playlist";
 
-const LOAD_USAGE =
-  "Usage: DATABASE_DIRECT_URL=<url> tsx scripts/main-playlist/load.ts <spotifyPlaylistId> --confirm <host>";
-const RESET_USAGE =
-  "Usage: DATABASE_DIRECT_URL=<url> tsx scripts/main-playlist/reset.ts --confirm <host>";
+const LOAD_USAGE = [
+  "Usage: DATABASE_DIRECT_URL=<url> yarn main-playlist:load <spotifyPlaylistId> --confirm <host>",
+  "  Run from src/backend. Spotify and Redis settings come from the app's .env there.",
+].join("\n");
+const RESET_USAGE = [
+  "Usage: DATABASE_DIRECT_URL=<url> yarn main-playlist:reset --confirm <host>",
+  "  Run from src/backend.",
+].join("\n");
 
 const SPOTIFY_PLAYLIST_ID = /^[A-Za-z0-9]{22}$/;
 

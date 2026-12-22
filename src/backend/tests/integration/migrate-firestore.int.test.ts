@@ -222,6 +222,7 @@ describe("migrate-firestore CLI", () => {
     const printed = output();
     expect(printed).toContain("Target: db.test/test");
     expect(printed).toContain("Validation: passed");
+    expect(printed).toMatch(/\nCommitted\.$/);
     expect(printed).toContain(`playlist=plDup position=2 spotifyId=${sid("x")}`);
     for (const secret of [
       "@example.com",
@@ -246,6 +247,7 @@ describe("migrate-firestore CLI", () => {
     expect(await run(argv, cliDeps)).toBe(1);
 
     expect(output()).toContain("Validation: FAILED");
+    expect(output()).toMatch(/\nRolled back: the database is unchanged\.$/);
     expect(output()).toContain(
       `playlist=plNull position=0 spotifyId=${sid("m3")}: eligible in Postgres only`,
     );
