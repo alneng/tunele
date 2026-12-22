@@ -1,33 +1,9 @@
 import { withTransaction } from "@/db";
 import type { Playlist } from "@/db/repos/playlists.repo";
-import type { TrackInput } from "@/db/repos/tracks.repo";
 import { RedisService } from "@/lib/redis.service";
-import { PlaylistTrackObject } from "@/types";
+import { spotifyTrackInputs } from "@/transformers/spotify.transformers";
 import { CacheKeys } from "@/utils/redis.utils";
 import { fetchPlaylist } from "@/utils/spotify.utils";
-
-const ALBUM_PLACEHOLDER = "/album-placeholder.svg";
-
-// Postgres text columns reject NUL, and Spotify passes user-written metadata through verbatim.
-const stripNul = (value: string) => value.replaceAll("\u0000", "");
-
-/** The playable items in playlist order; podcast episodes come back in track form and are kept. */
-function toTrackInputs(items: PlaylistTrackObject[]): TrackInput[] {
-  const inputs: TrackInput[] = [];
-  for (const { track } of items) {
-    if (!track || track.is_local) continue;
-    const albumCover = track.album.images[0]?.url;
-    inputs.push({
-      spotifyId: stripNul(track.id),
-      spotifyExternalUrl: stripNul(track.external_urls.spotify),
-      song: stripNul(track.name),
-      artists: track.artists.map((artist) => stripNul(artist.name)),
-      albumCover: albumCover ? stripNul(albumCover) : ALBUM_PLACEHOLDER,
-      previewUrl: track.preview_url ? stripNul(track.preview_url) : null,
-    });
-  }
-  return inputs;
-}
 
 /**
  * Stores the Spotify playlist's current tracks and snapshot, creating the playlist when `existing`
@@ -39,7 +15,7 @@ export async function refreshPlaylist(
   existing: Playlist | null,
 ): Promise<Playlist> {
   const response = await fetchPlaylist(spotifyPlaylistId, { fetchAllTracks: true });
-  const inputs = toTrackInputs(response.tracks.items);
+  const inputs = spotifyTrackInputs(response.tracks.items);
   const snapshotId = response.snapshot_id;
 
   const playlist = await withTransaction(async (tx) => {
