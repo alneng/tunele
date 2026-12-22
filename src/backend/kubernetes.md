@@ -188,7 +188,7 @@ kubectl rollout restart deployment/tunele-api \
 
 ### Secrets
 
-Environment variables are loaded from the `tunele-api-secrets` Kubernetes secret. To update secrets, recreate the secret on the VPS:
+Environment variables are loaded from the `tunele-api-secrets` Kubernetes secret. Besides the app settings, it holds `DATABASE_URL` (the Neon pooled URL with `?sslmode=verify-full`) in both namespaces, and `NEON_API_KEY` and `NEON_PROJECT_ID` in `tunele-prod` only. To update secrets, recreate the secret on the VPS:
 
 ```bash
 # Delete and recreate from .env file (on VPS with admin access)

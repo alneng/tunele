@@ -12,3 +12,24 @@ services:
       interval: 5s
       timeout: 10s
       retries: 5
+
+  postgres:
+    image: postgres:18-alpine
+    container_name: tunele-postgres-dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      timeout: 10s
+      retries: 5
+
+volumes:
+  postgres-data:

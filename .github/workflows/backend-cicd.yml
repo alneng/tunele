@@ -18,9 +18,10 @@ on:
           - preview
           - production
 
-# Prevent concurrent deployments to the same environment
+# One run at a time per environment. A production dispatch from another branch gets its own
+# group: target rejects it, and it must not displace a queued preview run.
 concurrency:
-  group: backend-deploy-${{ github.ref }}
+  group: backend-deploy-${{ github.ref == 'refs/heads/master' && 'prod' || inputs.environment }}
   cancel-in-progress: false
 
 env:
@@ -29,6 +30,40 @@ env:
   CONTAINER_NAME: tunele-api
 
 jobs:
+  # Single source of the deploy target, so the image tag, the migrated database and the
+  # overlay can never disagree. A master ref wins over the dispatch input. Prod is reachable
+  # only from master: migrations cannot be rolled back, and an unmerged migration recorded in
+  # prod would make the migrator skip any later-merged migration with an older timestamp.
+  target:
+    name: Resolve target
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      env: ${{ steps.resolve.outputs.env }}
+
+    steps:
+      - name: Resolve target environment
+        id: resolve
+        env:
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          if [[ "$REF" == "refs/heads/master" ]]; then
+            echo "env=prod" >> "$GITHUB_OUTPUT"
+          elif [[ "$EVENT" == "workflow_dispatch" ]]; then
+            if [[ "$INPUT_ENVIRONMENT" == "production" ]]; then
+              echo "::error::Production deploys run only from master"
+              exit 1
+            else
+              echo "env=preview" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "::error::No deploy target for $EVENT on $REF"
+            exit 1
+          fi
+
   # Run lint check before build
   lint:
     name: Lint
@@ -76,7 +111,7 @@ jobs:
   # Build Docker image only after lint and test pass
   build:
     name: Build
-    needs: [lint, test]
+    needs: [target, lint, test]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -99,26 +134,19 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # Pushes to master are tagged as: latest, {sha}
-      # [Disabled] Pushes to develop are tagged as: preview, preview-{sha}
-      # Pushes from workflow_dispatch are tagged based on the environment selected
       - name: Set image tags
         id: tags
+        env:
+          TARGET: ${{ needs.target.outputs.env }}
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          SHA: ${{ github.sha }}
         run: |
-          if [[ "${{ github.ref }}" == "refs/heads/master" ]]; then
-            echo "tags=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}" >> $GITHUB_OUTPUT
-            echo "image_tag=${{ github.sha }}" >> $GITHUB_OUTPUT
-          # elif [[ "${{ github.ref }}" == "refs/heads/develop" ]]; then
-          #   echo "tags=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:preview,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:preview-${{ github.sha }}" >> $GITHUB_OUTPUT
-          #   echo "image_tag=preview-${{ github.sha }}" >> $GITHUB_OUTPUT
-          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            if [[ "${{ inputs.environment }}" == "production" ]]; then
-              echo "tags=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}" >> $GITHUB_OUTPUT
-              echo "image_tag=${{ github.sha }}" >> $GITHUB_OUTPUT
-            else
-              echo "tags=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:preview,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:preview-${{ github.sha }}" >> $GITHUB_OUTPUT
-              echo "image_tag=preview-${{ github.sha }}" >> $GITHUB_OUTPUT
-            fi
+          if [[ "$TARGET" == "prod" ]]; then
+            echo "tags=$IMAGE:latest,$IMAGE:$SHA" >> "$GITHUB_OUTPUT"
+            echo "image_tag=$SHA" >> "$GITHUB_OUTPUT"
+          else
+            echo "tags=$IMAGE:preview,$IMAGE:preview-$SHA" >> "$GITHUB_OUTPUT"
+            echo "image_tag=preview-$SHA" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build and push Docker image
@@ -131,10 +159,52 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # Deploy to k3s cluster after successful build
+  # Runs before deploy so the new pod never starts against an older schema. Migrations must
+  # stay compatible with the previous release, which keeps serving during the rollout.
+  migrate:
+    name: Migrate database
+    needs: [target, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: prod
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20.x"
+          cache: "yarn"
+
+      # No lifecycle scripts: this job holds a database owner URL, and drizzle-kit needs none.
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile --ignore-scripts
+
+      # One step per target keeps each secret referenced statically and only in its own step.
+      - name: Apply migrations (prod)
+        if: needs.target.outputs.env == 'prod'
+        env:
+          DATABASE_DIRECT_URL: ${{ secrets.DATABASE_DIRECT_URL_PROD }}
+        run: |
+          [[ -n "$DATABASE_DIRECT_URL" ]] || { echo "::error::DATABASE_DIRECT_URL_PROD is not set"; exit 1; }
+          yarn workspace backend db:migrate
+
+      - name: Apply migrations (preview)
+        if: needs.target.outputs.env == 'preview'
+        env:
+          DATABASE_DIRECT_URL: ${{ secrets.DATABASE_DIRECT_URL_PREVIEW }}
+        run: |
+          [[ -n "$DATABASE_DIRECT_URL" ]] || { echo "::error::DATABASE_DIRECT_URL_PREVIEW is not set"; exit 1; }
+          yarn workspace backend db:migrate
+
+  # Deploy to k3s cluster after successful build and migration
   deploy:
     name: Deploy
-    needs: build
+    needs: [target, build, migrate]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: prod
@@ -159,21 +229,17 @@ jobs:
 
       - name: Determine overlay
         id: overlay
+        env:
+          TARGET: ${{ needs.target.outputs.env }}
         run: |
-          if [[ "${{ github.ref }}" == "refs/heads/master" ]]; then
-            echo "path=k8s/overlays/prod" >> $GITHUB_OUTPUT
-            echo "namespace=tunele-prod" >> $GITHUB_OUTPUT
-            echo "context=tunele-prod" >> $GITHUB_OUTPUT
-          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            if [[ "${{ inputs.environment }}" == "production" ]]; then
-              echo "path=k8s/overlays/prod" >> $GITHUB_OUTPUT
-              echo "namespace=tunele-prod" >> $GITHUB_OUTPUT
-              echo "context=tunele-prod" >> $GITHUB_OUTPUT
-            else
-              echo "path=k8s/overlays/preview" >> $GITHUB_OUTPUT
-              echo "namespace=tunele-preview" >> $GITHUB_OUTPUT
-              echo "context=tunele-preview" >> $GITHUB_OUTPUT
-            fi
+          if [[ "$TARGET" == "prod" ]]; then
+            echo "path=k8s/overlays/prod" >> "$GITHUB_OUTPUT"
+            echo "namespace=tunele-prod" >> "$GITHUB_OUTPUT"
+            echo "context=tunele-prod" >> "$GITHUB_OUTPUT"
+          else
+            echo "path=k8s/overlays/preview" >> "$GITHUB_OUTPUT"
+            echo "namespace=tunele-preview" >> "$GITHUB_OUTPUT"
+            echo "context=tunele-preview" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Deploy

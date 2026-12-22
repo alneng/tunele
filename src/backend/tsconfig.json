@@ -24,6 +24,6 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["./src/**/*.ts", "./tests/**/*.ts", "./@types/**/*.d.ts"],
+  "include": ["./src/**/*.ts", "./tests/**/*.ts", "./@types/**/*.d.ts", "./drizzle.config.ts"],
   "exclude": ["**/node_modules/*", "dist", "../frontend"]
 }

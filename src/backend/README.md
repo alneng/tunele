@@ -33,12 +33,30 @@ The backend uses **OpenID Connect (OIDC)** for user authentication with Google. 
 ```bash
 # From repository root
 yarn install
-yarn dev # Starts Redis (Docker), backend with hot reload, and frontend
+yarn dev # Starts Redis and Postgres (Docker), backend with hot reload, and frontend
 ```
 
-`yarn dev` uses `docker compose up -d --wait` to boot Redis and wait until it is healthy before starting the API with `tsx watch`. Changes to source files are picked up automatically without any rebuild.
+`yarn dev` uses `docker compose up -d --wait` to boot Redis and Postgres and wait until both are healthy before starting the API with `tsx watch`. Changes to source files are picked up automatically without any rebuild.
 
-To stop Redis when you're done:
+Local Postgres listens on `127.0.0.1:5432` with user, password and database `postgres`. Its data persists in the `tunele-dev-deps_postgres-data` Docker volume. Point both `DATABASE_URL` and `DATABASE_DIRECT_URL` in `.env` at it, as `.env.example` shows. To open a shell:
+
+```bash
+docker exec -it tunele-postgres-dev psql -U postgres
+```
+
+Docker Desktop must be running on Windows, both for `yarn dev` and for the integration tests.
+
+### Database migrations
+
+The Drizzle schema in `src/db/schema/` is the source of truth. drizzle-kit generates the SQL in `src/db/migrations/` from it.
+
+1. Edit the schema.
+2. Run `yarn workspace backend db:generate --name <change>` and commit the generated files exactly as written. Never edit a generated migration; change the schema and generate a new one.
+3. Run `yarn workspace backend db:migrate` to apply pending migrations to the database in `DATABASE_DIRECT_URL`. A fresh local Postgres is empty until you run it.
+
+CI fails a pull request whose schema and migrations disagree. Each migration must also work with the release before it, because the previous pod keeps serving while CI migrates.
+
+To stop Redis and Postgres when you're done:
 
 ```bash
 yarn dev:stop
@@ -67,7 +85,7 @@ This mirrors the prod/preview environments and is useful for verifying the Docke
 flowchart TB
   subgraph gh["GitHub Actions"]
     direction LR
-    lint["Lint"] & test["Test"] --> build["Build (Docker → GHCR)"] --> deploy["Deploy (kubectl + kustomize)"]
+    lint["Lint"] & test["Test"] --> build["Build (Docker → GHCR)"] --> migrate["Migrate (drizzle-kit → Neon)"] --> deploy["Deploy (kubectl + kustomize)"]
   end
 
   subgraph k3s["k3s Cluster (VPS)"]
@@ -88,7 +106,7 @@ flowchart TB
 
 | Environment    | Trigger           | Image Tag                  | k8s Namespace    | Overlay                    |
 | -------------- | ----------------- | -------------------------- | ---------------- | -------------------------- |
-| **Production** | Push to `master`  | `latest`, `{sha}`          | `tunele-prod`    | `k8s/overlays/prod`        |
+| **Production** | `master` only     | `latest`, `{sha}`          | `tunele-prod`    | `k8s/overlays/prod`        |
 | **Preview**    | Manual dispatch   | `preview`, `preview-{sha}` | `tunele-preview` | `k8s/overlays/preview`     |
 | **Local**      | Local development | `tunele-api-local`         | —                | `docker-compose.local.yml` |
 
@@ -97,19 +115,23 @@ flowchart TB
 The deployment pipeline (`backend-cicd.yml`) runs on:
 
 - **Automatic**: Push to `master` with changes in `src/backend/**`
-- **Manual**: Workflow dispatch (select environment: preview or production)
+- **Manual**: Workflow dispatch (select environment: preview or production; production is accepted only from `master`)
 
 #### Pipeline Stages
 
-1. **Lint** - ESLint check (parallel with test)
-2. **Test** - Jest test suite (parallel with lint)
-3. **Build** - Docker image build with layer caching, push to GHCR
-4. **Deploy** - `kustomize edit set image` + `kubectl apply -k` to k3s cluster, with automatic rollback on failure
+1. **Target** - Resolves `prod` or `preview` once (parallel with lint and test). A `master` ref always resolves to `prod`, whatever the dispatch input says. Production from any other branch fails here.
+2. **Lint** - ESLint check (parallel with test)
+3. **Test** - Jest test suite (parallel with lint)
+4. **Build** - Docker image build with layer caching, push to GHCR
+5. **Migrate** - `drizzle-kit migrate` against the target's Neon branch over its direct URL. A failure skips deploy.
+6. **Deploy** - `kustomize edit set image` + `kubectl apply -k` to k3s cluster, with automatic rollback on failure
+
+A rollback restores the previous image but not the previous schema, so every migration must work with the release before it.
 
 #### Key Features
 
-- **Gated deployments**: Build only runs after lint and test pass
-- **Concurrency control**: Prevents simultaneous deployments
+- **Gated deployments**: Build only runs after lint and test pass; deploy only runs after migrate passes
+- **Concurrency control**: One run at a time per target environment, so two migrations never run against the same database
 - **Docker layer caching**: Uses GitHub Actions cache for faster builds
 - **Rollout monitoring**: Waits for `kubectl rollout status` to confirm healthy pods
 - **Automatic rollback**: Runs `kubectl rollout undo` if rollout times out
@@ -120,7 +142,7 @@ To deploy a branch to an environment manually:
 
 1. Go to **Actions** → **Backend CI/CD** → **Run workflow**
 2. Select the **branch** to deploy
-3. Select the **environment** (preview or production)
+3. Select the **environment** (preview, or production from `master` only)
 4. Click **Run workflow**
 
 ### Kubernetes Operations
@@ -131,18 +153,20 @@ See [`kubernetes.md`](kubernetes.md) for the full operational guide including sc
 
 Configure these in your repository settings:
 
-| Secret       | Description                                           |
-| ------------ | ----------------------------------------------------- |
-| `KUBECONFIG` | Full kubeconfig YAML with contexts for prod & preview |
+| Secret                        | Description                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------- |
+| `KUBECONFIG`                  | Full kubeconfig YAML with contexts for prod & preview                           |
+| `DATABASE_DIRECT_URL_PROD`    | Direct (non-pooled) URL of the prod Neon branch, with `?sslmode=verify-full`    |
+| `DATABASE_DIRECT_URL_PREVIEW` | Direct (non-pooled) URL of the preview Neon branch, with `?sslmode=verify-full` |
 
 ### Docker Configuration (Local Only)
 
 #### Compose Files
 
-| File                       | Purpose                         | Services                        |
-| -------------------------- | ------------------------------- | ------------------------------- |
-| `docker-compose.dev.yml`   | Dev dependencies (hot reload)   | Redis only (port 6379 exposed)  |
-| `docker-compose.local.yml` | Local smoke-test (mirrors prod) | API + Redis (port 6379 exposed) |
+| File                       | Purpose                         | Services                                        |
+| -------------------------- | ------------------------------- | ----------------------------------------------- |
+| `docker-compose.dev.yml`   | Dev dependencies (hot reload)   | Redis (port 6379) and Postgres (port 5432)      |
+| `docker-compose.local.yml` | Local smoke-test (mirrors prod) | API, Redis (port 6379) and Postgres (port 5432) |
 
 Production and preview environments are deployed via k8s manifests in `k8s/overlays/`.
 

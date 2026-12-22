@@ -68,20 +68,24 @@ A Heardle clone after the game shut down on May 5th, 2023
 
 ### Backend (`src/backend/.env`)
 
-| Variable                       | Description                              |
-| ------------------------------ | ---------------------------------------- |
-| `PORT`                         | Server port (default: 7600)              |
-| `CORS_OPTIONS`                 | CORS configuration JSON                  |
-| `COOKIE_SETTINGS`              | Cookie configuration JSON                |
-| `SPOTIFY_CLIENT_KEY`           | Base64 encoded `client_id:client_secret` |
-| `FIREBASE_SERVICE_ACCOUNT_KEY` | Firebase service account JSON (inline)   |
-| `GOOGLE_OAUTH_CLIENT_ID`       | Google OAuth 2.0 client ID               |
-| `GOOGLE_OAUTH_CLIENT_SECRET`   | Google OAuth 2.0 client secret           |
-| `REDIRECT_URI`                 | OAuth redirect URI                       |
-| `SESSION_ENCRYPTION_KEY`       | Session encryption key                   |
-| `SESSION_TTL_SECONDS`          | Session TTL in seconds (default: 7 days) |
-| `REDIS_URL`                    | Redis connection URL                     |
-| `REDIS_PASSWORD`               | Redis password (required in production)  |
+| Variable                       | Description                                  |
+| ------------------------------ | -------------------------------------------- |
+| `PORT`                         | Server port (default: 7600)                  |
+| `CORS_OPTIONS`                 | CORS configuration JSON                      |
+| `COOKIE_SETTINGS`              | Cookie configuration JSON                    |
+| `SPOTIFY_CLIENT_KEY`           | Base64 encoded `client_id:client_secret`     |
+| `FIREBASE_SERVICE_ACCOUNT_KEY` | Firebase service account JSON (inline)       |
+| `GOOGLE_OAUTH_CLIENT_ID`       | Google OAuth 2.0 client ID                   |
+| `GOOGLE_OAUTH_CLIENT_SECRET`   | Google OAuth 2.0 client secret               |
+| `REDIRECT_URI`                 | OAuth redirect URI                           |
+| `SESSION_ENCRYPTION_KEY`       | Session encryption key                       |
+| `SESSION_TTL_SECONDS`          | Session TTL in seconds (default: 7 days)     |
+| `REDIS_URL`                    | Redis connection URL                         |
+| `REDIS_PASSWORD`               | Redis password (required in production)      |
+| `DATABASE_URL`                 | Postgres URL for the app (Neon: pooled)      |
+| `DATABASE_DIRECT_URL`          | Postgres URL for migrations (Neon: direct)   |
+| `NEON_API_KEY` (optional)      | Neon API key for usage gauges (prod only)    |
+| `NEON_PROJECT_ID` (optional)   | Neon project ID for usage gauges (prod only) |
 
 ### Backend - Observability (`src/backend/.env`)
 

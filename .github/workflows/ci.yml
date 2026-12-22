@@ -69,3 +69,32 @@ jobs:
 
       - name: Run tests
         run: yarn test
+
+  drizzle:
+    name: Drizzle drift check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20.x"
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      # generate exits 0 without writing anything when it cannot prompt for an ambiguous
+      # rename, so the job checks its output rather than its exit code.
+      - name: Check migrations match the schema
+        run: |
+          yarn workspace backend db:check
+          out=$(yarn workspace backend db:generate 2>&1) || { echo "$out"; exit 1; }
+          echo "$out"
+          echo "$out" | grep -q "No schema changes, nothing to migrate"
