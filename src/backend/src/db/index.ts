@@ -13,11 +13,16 @@ const pool = new pg.Pool({
   connectionTimeoutMillis: 10_000,
 });
 
-// An idle client whose server connection drops (compute suspend, pooler restart) surfaces here;
-// without a listener the pool re-throws it as an uncaught exception and the process exits.
-pool.on("error", (error) => {
-  Logger.warn("Idle Postgres client error", { message: error.message });
+// A client whose server connection drops (compute suspend, pooler restart) emits "error", idle or
+// checked out; with no listener that is an uncaught exception and the process exits. The pool
+// only listens on idle clients, so every client gets its own listener for its whole life.
+pool.on("connect", (client) => {
+  client.on("error", (error) => {
+    Logger.warn("Postgres connection lost", { message: error.message });
+  });
 });
+// The pool re-emits idle clients' errors on itself; the client listener above already logged them.
+pool.on("error", () => {});
 
 export const db = drizzle(pool, { schema });
 
