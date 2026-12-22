@@ -34,7 +34,7 @@
   "author": "",
   "license": "MIT",
   "engines": {
-    "node": "20.x || 22.x"
+    "node": "24.x"
   },
   "devDependencies": {
     "concurrently": "^8.2.2",

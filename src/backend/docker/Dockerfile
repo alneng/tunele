@@ -2,7 +2,7 @@
 
 ##################### BUILD #####################
 
-FROM node:20-alpine AS build
+FROM node:24-alpine AS build
 
 # Set the working directory
 WORKDIR /app
@@ -21,7 +21,7 @@ RUN yarn build
 
 ##################### PROD #####################
 
-FROM node:20-alpine AS prod
+FROM node:24-alpine AS prod
 
 # Install curl for health checks
 RUN apk add --no-cache curl

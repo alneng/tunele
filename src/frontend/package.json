@@ -29,7 +29,7 @@
   "devDependencies": {
     "@eslint/js": "^9.21.0",
     "@grafana/faro-rollup-plugin": "^0.8.2",
-    "@types/node": "^20.11.5",
+    "@types/node": "^24.19.5",
     "@types/react": "^18.0.28",
     "@types/react-dom": "^18.0.11",
     "@types/react-modal": "^3.16.0",
@@ -48,6 +48,6 @@
     "vite": "^6.4.5"
   },
   "engines": {
-    "node": "20.x || 22.x"
+    "node": "24.x"
   }
 }
