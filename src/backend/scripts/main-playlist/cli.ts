@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { CacheKeys } from "@/utils/redis.utils";
 import { type DirectDatabase, openDirectDatabase, UsageError } from "../lib/direct-db";
 import {
   type FetchPlaylist,
@@ -16,7 +17,7 @@ const RESET_USAGE =
 const SPOTIFY_PLAYLIST_ID = /^[A-Za-z0-9]{22}$/;
 
 // The keys whose cached responses still describe the previous tracklist.
-const STALE_CACHE_KEYS = ["cache:main:tracklist"];
+const STALE_CACHE_KEYS = [CacheKeys.MAIN_TRACKLIST];
 
 function parse(argv: string[], positionals: number) {
   let parsed;
