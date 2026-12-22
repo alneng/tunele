@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import type { DbExecutor } from "@/db/registry";
 import { eligiblePositionsQuery } from "@/db/repos/playlists.repo";
 import { playlists } from "@/db/schema";
 import type { CliDeps } from "../../scripts/migrate-firestore/cli";
@@ -308,7 +309,6 @@ describe("migrate-firestore CLI", () => {
   const argv = ["--archive", "/outside/export.json", "--confirm", "db.test"];
 
   // A position marked nullPreview whose track has a preview elsewhere stays pickable in Postgres.
-  // m3 has a preview in the main list, so Postgres can pick this position despite the flag.
   function withPartialNullPreview(): FirestoreExport {
     const source = backfillSource();
     source.customPlaylists.push(
@@ -360,6 +360,28 @@ describe("migrate-firestore CLI", () => {
     expect(close).toHaveBeenCalledTimes(1);
     const { rows } = await getTestDb().execute(sql`SELECT count(*)::int AS n FROM users`);
     expect(rows[0].n).toBe(3);
+  });
+
+  it("says the outcome is unknown when the commit is not confirmed", async () => {
+    const { cliDeps, output } = deps(backfillSource());
+    const db = getTestDb();
+    const unconfirmedCommit = {
+      transaction: async (callback: Parameters<typeof db.transaction>[0]) => {
+        await db.transaction(callback);
+        throw new Error("Connection terminated unexpectedly");
+      },
+    } as unknown as DbExecutor;
+    cliDeps.openDatabase = () => ({
+      host: "db.test",
+      database: "test",
+      db: unconfirmedCommit,
+      close: jest.fn().mockResolvedValue(undefined),
+    });
+
+    expect(await run(argv, cliDeps)).toBe(1);
+
+    expect(output()).toContain("\nOutcome unknown: the commit did not confirm.");
+    expect(output()).toContain("Failed: Connection terminated unexpectedly");
   });
 
   it("rolls back a run that fails validation and exits 1, keeping the previous load", async () => {

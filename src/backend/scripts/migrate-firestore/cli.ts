@@ -80,16 +80,25 @@ async function backfill(argv: string[], deps: CliDeps): Promise<number> {
 
     outcome = "Rolled back: the database is unchanged.";
     let validation: ValidationResult;
+    let committing = false;
     try {
       validation = await database.db.transaction(async (tx) => {
         await load(tx, result.rows);
         const validation = await validate(tx, source, result);
         if (!validation.ok) throw new ValidationFailed(validation);
+        committing = true;
         return validation;
       });
       outcome = "Committed.";
     } catch (error) {
-      if (!(error instanceof ValidationFailed)) throw error;
+      if (!(error instanceof ValidationFailed)) {
+        // A connection lost during COMMIT may have committed on the server anyway.
+        if (committing) {
+          outcome =
+            "Outcome unknown: the commit did not confirm. Check the database before running again.";
+        }
+        throw error;
+      }
       validation = error.validation;
     }
 
