@@ -74,6 +74,8 @@ jobs:
     name: Drizzle drift check
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -93,5 +95,6 @@ jobs:
       - name: Check migrations match the schema
         run: |
           yarn workspace backend db:check
-          out=$(yarn workspace backend db:generate 2>&1); echo "$out"
+          out=$(yarn workspace backend db:generate 2>&1) || { echo "$out"; exit 1; }
+          echo "$out"
           echo "$out" | grep -q "No schema changes, nothing to migrate"

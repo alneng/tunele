@@ -96,7 +96,7 @@ flowchart TB
 
 | Environment    | Trigger           | Image Tag                  | k8s Namespace    | Overlay                    |
 | -------------- | ----------------- | -------------------------- | ---------------- | -------------------------- |
-| **Production** | Push to `master`  | `latest`, `{sha}`          | `tunele-prod`    | `k8s/overlays/prod`        |
+| **Production** | `master` only     | `latest`, `{sha}`          | `tunele-prod`    | `k8s/overlays/prod`        |
 | **Preview**    | Manual dispatch   | `preview`, `preview-{sha}` | `tunele-preview` | `k8s/overlays/preview`     |
 | **Local**      | Local development | `tunele-api-local`         | —                | `docker-compose.local.yml` |
 
@@ -105,15 +105,15 @@ flowchart TB
 The deployment pipeline (`backend-cicd.yml`) runs on:
 
 - **Automatic**: Push to `master` with changes in `src/backend/**`
-- **Manual**: Workflow dispatch (select environment: preview or production)
+- **Manual**: Workflow dispatch (select environment: preview or production; production is accepted only from `master`)
 
 #### Pipeline Stages
 
-1. **Target** - Resolves `prod` or `preview` once. A `master` ref always resolves to `prod`, whatever the dispatch input says
+1. **Target** - Resolves `prod` or `preview` once (parallel with lint and test). A `master` ref always resolves to `prod`, whatever the dispatch input says. Production from any other branch fails here.
 2. **Lint** - ESLint check (parallel with test)
 3. **Test** - Jest test suite (parallel with lint)
 4. **Build** - Docker image build with layer caching, push to GHCR
-5. **Migrate** - `drizzle-kit migrate` against the target's Neon branch over its direct URL. A failure skips deploy
+5. **Migrate** - `drizzle-kit migrate` against the target's Neon branch over its direct URL. A failure skips deploy.
 6. **Deploy** - `kustomize edit set image` + `kubectl apply -k` to k3s cluster, with automatic rollback on failure
 
 A rollback restores the previous image but not the previous schema, so every migration must work with the release before it.
@@ -121,7 +121,7 @@ A rollback restores the previous image but not the previous schema, so every mig
 #### Key Features
 
 - **Gated deployments**: Build only runs after lint and test pass; deploy only runs after migrate passes
-- **Concurrency control**: Prevents simultaneous deployments
+- **Concurrency control**: One run at a time per target environment, so two migrations never run against the same database
 - **Docker layer caching**: Uses GitHub Actions cache for faster builds
 - **Rollout monitoring**: Waits for `kubectl rollout status` to confirm healthy pods
 - **Automatic rollback**: Runs `kubectl rollout undo` if rollout times out
@@ -132,7 +132,7 @@ To deploy a branch to an environment manually:
 
 1. Go to **Actions** → **Backend CI/CD** → **Run workflow**
 2. Select the **branch** to deploy
-3. Select the **environment** (preview or production)
+3. Select the **environment** (preview, or production from `master` only)
 4. Click **Run workflow**
 
 ### Kubernetes Operations

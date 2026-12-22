@@ -20,7 +20,7 @@ on:
 
 # Prevent concurrent deployments to the same environment
 concurrency:
-  group: backend-deploy-${{ github.ref }}
+  group: backend-deploy-${{ github.ref == 'refs/heads/master' && 'prod' || 'preview' }}
   cancel-in-progress: false
 
 env:
@@ -30,11 +30,14 @@ env:
 
 jobs:
   # Single source of the deploy target, so the image tag, the migrated database and the
-  # overlay can never disagree. A master ref wins over the dispatch input.
+  # overlay can never disagree. A master ref wins over the dispatch input. Prod is reachable
+  # only from master: migrations cannot be rolled back, and an unmerged migration recorded in
+  # prod would make the migrator skip any later-merged migration with an older timestamp.
   target:
     name: Resolve target
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    permissions: {}
     outputs:
       env: ${{ steps.resolve.outputs.env }}
 
@@ -50,7 +53,8 @@ jobs:
             echo "env=prod" >> "$GITHUB_OUTPUT"
           elif [[ "$EVENT" == "workflow_dispatch" ]]; then
             if [[ "$INPUT_ENVIRONMENT" == "production" ]]; then
-              echo "env=prod" >> "$GITHUB_OUTPUT"
+              echo "::error::Production deploys run only from master"
+              exit 1
             else
               echo "env=preview" >> "$GITHUB_OUTPUT"
             fi
@@ -129,7 +133,6 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # prod is tagged latest and {sha}; preview is tagged preview and preview-{sha}
       - name: Set image tags
         id: tags
         env:
@@ -163,6 +166,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: prod
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -174,20 +179,25 @@ jobs:
           node-version: "20.x"
           cache: "yarn"
 
+      # No lifecycle scripts: this job holds a database owner URL, and drizzle-kit needs none.
       - name: Install dependencies
-        run: yarn install --frozen-lockfile
+        run: yarn install --frozen-lockfile --ignore-scripts
 
-      # Both names are non-empty literals, so a missing secret yields an empty URL and fails
-      # below instead of falling through to the other environment's database.
-      - name: Apply migrations
+      # One step per target keeps each secret referenced statically and only in its own step.
+      - name: Apply migrations (prod)
+        if: needs.target.outputs.env == 'prod'
         env:
-          TARGET: ${{ needs.target.outputs.env }}
-          DATABASE_DIRECT_URL: ${{ secrets[needs.target.outputs.env == 'prod' && 'DATABASE_DIRECT_URL_PROD' || 'DATABASE_DIRECT_URL_PREVIEW'] }}
+          DATABASE_DIRECT_URL: ${{ secrets.DATABASE_DIRECT_URL_PROD }}
         run: |
-          if [[ -z "$DATABASE_DIRECT_URL" ]]; then
-            echo "::error::No direct database URL secret is set for target $TARGET"
-            exit 1
-          fi
+          [[ -n "$DATABASE_DIRECT_URL" ]] || { echo "::error::DATABASE_DIRECT_URL_PROD is not set"; exit 1; }
+          yarn workspace backend db:migrate
+
+      - name: Apply migrations (preview)
+        if: needs.target.outputs.env == 'preview'
+        env:
+          DATABASE_DIRECT_URL: ${{ secrets.DATABASE_DIRECT_URL_PREVIEW }}
+        run: |
+          [[ -n "$DATABASE_DIRECT_URL" ]] || { echo "::error::DATABASE_DIRECT_URL_PREVIEW is not set"; exit 1; }
           yarn workspace backend db:migrate
 
   # Deploy to k3s cluster after successful build and migration
