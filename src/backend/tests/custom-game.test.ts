@@ -75,7 +75,7 @@ beforeEach(() => {
 });
 
 describe("getDailySong", () => {
-  it("returns the API fields of a cached Firestore-era value without touching Spotify or the database", async () => {
+  it("returns the API fields of a cached value with extra fields without touching Spotify or the database", async () => {
     mockRedis.getJSON.mockResolvedValue({
       ...gameTrack,
       date: DATE,

@@ -1,6 +1,6 @@
 import type { GameWithTrack } from "@/db/repos/games.repo";
 import { gameTrackTransformer, gameWithTrackTransformer } from "@/transformers/track.transformers";
-import type { FirebaseGameTrack } from "@/types";
+import type { GameTrack } from "@/types";
 
 const apiFields = {
   song: "Never Gonna Give You Up",
@@ -12,8 +12,8 @@ const apiFields = {
 };
 
 describe("track transformers", () => {
-  test("a cached Firestore-shaped game track reads back as the six API fields", () => {
-    const cached: FirebaseGameTrack = {
+  test("a cached game track with extra fields reads back as the six API fields", () => {
+    const cached: GameTrack & Record<string, unknown> = {
       ...apiFields,
       date: "2024-01-26",
       createdAt: "2024-01-26 00:00:01",

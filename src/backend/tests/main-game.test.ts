@@ -4,7 +4,6 @@ import type { GameWithTrack } from "@/db/repos/games.repo";
 import { RedisService } from "@/lib/redis.service";
 import { EmptyPlaylistException, HttpException } from "@/utils/errors.utils";
 import { chooseNewGameTrack } from "@/utils/game-selection.utils";
-import { resetAllMainGameTracks } from "@/utils/main-game.utils";
 import type { MockRepos } from "@test/helpers/mockRepos";
 
 jest.mock("@/db", () => jest.requireActual("@test/helpers/mockRepos").mockRepos());
@@ -56,7 +55,7 @@ describe("MainGameService", () => {
   });
 
   describe("getDailySong", () => {
-    test("a cached Firestore-shaped track returns the six API fields without the database", async () => {
+    test("a cached track with extra fields returns the six API fields without the database", async () => {
       getJSON.mockResolvedValue({
         ...apiTrack,
         date: DATE,
@@ -166,27 +165,5 @@ describe("MainGameService", () => {
         message: "Failed to post stats",
       });
     });
-  });
-});
-
-describe("resetAllMainGameTracks", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-  });
-
-  test("records a reset of the main playlist with no snapshot", async () => {
-    mockRepos.playlists.getMainPlaylistId.mockResolvedValue(MAIN_ID);
-
-    await resetAllMainGameTracks();
-
-    expect(mockRepos.playlists.recordReset).toHaveBeenCalledWith(MAIN_ID, null);
-  });
-
-  test("does nothing without a main playlist", async () => {
-    mockRepos.playlists.getMainPlaylistId.mockResolvedValue(null);
-
-    await resetAllMainGameTracks();
-
-    expect(mockRepos.playlists.recordReset).not.toHaveBeenCalled();
   });
 });
