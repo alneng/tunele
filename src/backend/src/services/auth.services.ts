@@ -7,9 +7,8 @@ import Logger from "@/lib/logger";
 import { SessionService } from "@/lib/session.service";
 import { storeOIDCState, consumeOIDCState, validateNonce } from "@/utils/oidc.utils";
 import { UserIdentity, RequestMetadata } from "@/types/session.types";
-import db from "@/lib/firebase";
+import { repos } from "@/db";
 import { GoogleTokenResponse } from "@/types/google-api.types";
-import { FirebaseUser } from "@/types/firebase.types";
 
 export default class AuthService {
   static get authClientCredentials() {
@@ -155,7 +154,6 @@ export default class AuthService {
       requestMetadata: metadata,
     });
 
-    // Create or update user in Firestore
     await this.createOrUpdateUser(userIdentity);
 
     // Create session
@@ -165,35 +163,13 @@ export default class AuthService {
   }
 
   /**
-   * Create or update user document in Firestore
-   * Handles migration of existing users
+   * Record a login, creating the user on first sign-in
    *
    * @param userIdentity user identity from ID token
    */
   private static async createOrUpdateUser(userIdentity: UserIdentity): Promise<void> {
     const { sub, email } = userIdentity;
-
-    // Check if user already exists by Google sub
-    const existingUser = await db.getDocument("users", sub);
-
-    if (existingUser) {
-      // Update last login time
-      await db.updateDocument<Partial<FirebaseUser>>("users", sub, {
-        googleSub: sub,
-        lastLoginAt: new Date().toISOString(),
-      });
-      Logger.info("Updated existing user", { userId: sub });
-      return;
-    }
-
-    // Create new user
-    await db.createDocument<FirebaseUser>("users", sub, {
-      email,
-      data: { main: [], custom: {} },
-      googleSub: sub,
-      lastLoginAt: new Date().toISOString(),
-    });
-
-    Logger.info("Created new user", { userId: sub, email });
+    await repos.users.upsert({ googleSub: sub, email });
+    Logger.info("User login recorded", { userId: sub });
   }
 }

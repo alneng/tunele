@@ -1,7 +1,9 @@
 import { SessionService } from "@/lib/session.service";
 import { RedisService } from "@/lib/redis.service";
-import db from "@/lib/firebase";
+import { repos } from "@/db";
+import config from "@/config";
 import { CacheKeys } from "@/utils/redis.utils";
+import type { MockRepos } from "@test/helpers/mockRepos";
 import {
   MOCK_SESSION_ID,
   TEST_USER_IDENTITY,
@@ -10,61 +12,63 @@ import {
   sessionServiceFixtures,
 } from "@test/fixtures/session.fixtures";
 
-const SESSIONS_COLLECTION = "sessions";
-
+jest.mock("@/db", () => jest.requireActual("@test/helpers/mockRepos").mockRepos());
 jest.mock("@/lib/redis.service");
-jest.mock("@/lib/firebase");
 jest.mock("@/utils/crypto.utils", () => ({
   encrypt: jest.fn((text: string) => `encrypted_${text}`),
   decrypt: jest.fn((text: string) => text.replace("encrypted_", "")),
   generateUUID: jest.fn(() => MOCK_SESSION_ID),
 }));
 
+const mockedRepos = repos as unknown as MockRepos;
+const NOW = new Date("2026-06-01T12:00:00.000Z");
+
 describe("SessionService", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.useFakeTimers({ now: NOW });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   describe("createSession", () => {
-    it("should create a session in both Firestore and Redis", async () => {
-      const result = await SessionService.createSession(TEST_USER_IDENTITY, TEST_REFRESH_TOKEN);
+    it.each([
+      { metadata: undefined, ipAddress: null },
+      { metadata: { ipAddress: "203.0.113.7" }, ipAddress: "203.0.113.7" },
+    ])(
+      "stores the session in the database, then caches it in Redis (ip $ipAddress)",
+      async ({ metadata, ipAddress }) => {
+        const result = await SessionService.createSession(
+          TEST_USER_IDENTITY,
+          TEST_REFRESH_TOKEN,
+          metadata,
+        );
 
-      expect(result).toHaveProperty("sessionId");
-      expect(result).toHaveProperty("expiresIn");
-      expect(result.sessionId).toBe(MOCK_SESSION_ID);
-
-      expect(db.createDocument).toHaveBeenCalledWith(
-        SESSIONS_COLLECTION,
-        MOCK_SESSION_ID,
-        expect.objectContaining({
+        const ttlSeconds = config.session.ttlSeconds;
+        expect(result).toEqual({ sessionId: MOCK_SESSION_ID, expiresIn: ttlSeconds });
+        expect(mockedRepos.sessions.create).toHaveBeenCalledWith({
           sessionId: MOCK_SESSION_ID,
-          userId: TEST_USER_IDENTITY.sub,
+          userSub: TEST_USER_IDENTITY.sub,
           email: TEST_USER_IDENTITY.email,
           name: TEST_USER_IDENTITY.name,
           googleRefreshToken: ENCRYPTED_REFRESH_TOKEN,
-        }),
-      );
-
-      expect(RedisService.setJSON).toHaveBeenCalledWith(
-        CacheKeys.SESSION(result.sessionId),
-        expect.any(Object),
-        expect.any(Number),
-      );
-    });
-
-    it("should encrypt the Google refresh token", async () => {
-      const plainToken = "plain-refresh-token";
-
-      await SessionService.createSession(TEST_USER_IDENTITY, plainToken);
-
-      expect(db.createDocument).toHaveBeenCalledWith(
-        SESSIONS_COLLECTION,
-        expect.any(String),
-        expect.objectContaining({
-          googleRefreshToken: `encrypted_${plainToken}`,
-        }),
-      );
-    });
+          ipAddress,
+          createdAt: NOW,
+          expiresAt: new Date(NOW.getTime() + ttlSeconds * 1000),
+          lastAccessed: NOW,
+        });
+        expect(RedisService.setJSON).toHaveBeenCalledWith(
+          CacheKeys.SESSION(MOCK_SESSION_ID),
+          expect.objectContaining({ sessionId: MOCK_SESSION_ID, userId: TEST_USER_IDENTITY.sub }),
+          ttlSeconds,
+        );
+        expect(mockedRepos.sessions.create.mock.invocationCallOrder[0]).toBeLessThan(
+          (RedisService.setJSON as jest.Mock).mock.invocationCallOrder[0],
+        );
+      },
+    );
   });
 
   describe("getSession", () => {
@@ -76,49 +80,93 @@ describe("SessionService", () => {
 
       expect(result).toEqual(mockSession);
       expect(RedisService.getJSON).toHaveBeenCalledWith(CacheKeys.SESSION(mockSession.sessionId));
-      expect(db.getDocument).not.toHaveBeenCalled();
+      expect(mockedRepos.sessions.getById).not.toHaveBeenCalled();
     });
 
-    it("should fall back to Firestore if not in Redis", async () => {
-      const firestoreSession = sessionServiceFixtures.createFirestoreSession();
-      (RedisService.getJSON as jest.Mock).mockResolvedValue(null);
-      (db.getDocument as jest.Mock).mockResolvedValue(firestoreSession);
+    it.each([
+      { ipAddress: null, metadata: undefined },
+      { ipAddress: "203.0.113.7", metadata: { ipAddress: "203.0.113.7" } },
+    ])(
+      "falls back to the database, maps the row and re-caches it (ip $ipAddress)",
+      async ({ ipAddress, metadata }) => {
+        const row = sessionServiceFixtures.createSessionRow({
+          ipAddress,
+          createdAt: new Date(NOW.getTime() - 60_000),
+          expiresAt: new Date(NOW.getTime() + 3_600_000),
+          lastAccessed: new Date(NOW.getTime() - 30_000),
+        });
+        (RedisService.getJSON as jest.Mock).mockResolvedValue(null);
+        mockedRepos.sessions.getById.mockResolvedValue(row);
 
-      const result = await SessionService.getSession(firestoreSession.sessionId);
+        const result = await SessionService.getSession(MOCK_SESSION_ID);
 
-      expect(result).toBeDefined();
-      expect(result?.userId).toBe(firestoreSession.userId);
-      expect(RedisService.getJSON).toHaveBeenCalled();
-      expect(db.getDocument).toHaveBeenCalledWith(SESSIONS_COLLECTION, firestoreSession.sessionId);
-      expect(RedisService.setJSON).toHaveBeenCalled();
-    });
+        const expected = {
+          sessionId: MOCK_SESSION_ID,
+          userId: TEST_USER_IDENTITY.sub,
+          email: TEST_USER_IDENTITY.email,
+          name: TEST_USER_IDENTITY.name,
+          googleRefreshToken: ENCRYPTED_REFRESH_TOKEN,
+          createdAt: row.createdAt,
+          expiresAt: row.expiresAt,
+          lastAccessed: row.lastAccessed,
+          ...(metadata && { metadata }),
+        };
+        expect(result).toStrictEqual(expected);
+        expect(mockedRepos.sessions.getById).toHaveBeenCalledWith(MOCK_SESSION_ID);
+        expect(RedisService.setJSON).toHaveBeenCalledWith(
+          CacheKeys.SESSION(MOCK_SESSION_ID),
+          expected,
+          3600,
+        );
+      },
+    );
 
     it("should return null if session not found", async () => {
       (RedisService.getJSON as jest.Mock).mockResolvedValue(null);
-      (db.getDocument as jest.Mock).mockResolvedValue(null);
+      mockedRepos.sessions.getById.mockResolvedValue(null);
 
       const result = await SessionService.getSession("non-existent-session");
 
       expect(result).toBeNull();
     });
 
-    it("should return null if session is expired", async () => {
-      const expiredSession = sessionServiceFixtures.createExpiredFirestoreSession();
+    it("returns null for an expired database session without caching it", async () => {
       (RedisService.getJSON as jest.Mock).mockResolvedValue(null);
-      (db.getDocument as jest.Mock).mockResolvedValue(expiredSession);
+      mockedRepos.sessions.getById.mockResolvedValue(
+        sessionServiceFixtures.createExpiredSessionRow(),
+      );
 
-      const result = await SessionService.getSession(expiredSession.sessionId);
+      const result = await SessionService.getSession(MOCK_SESSION_ID);
 
       expect(result).toBeNull();
+      expect(RedisService.setJSON).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("updateLastAccessed", () => {
+    it("writes the new access time to Redis and the database", async () => {
+      const session = sessionServiceFixtures.createMockSession({
+        lastAccessed: new Date(NOW.getTime() - 60_000),
+      });
+
+      await SessionService.updateLastAccessed(session);
+
+      expect(session.lastAccessed).toEqual(NOW);
+      expect(mockedRepos.sessions.touch).toHaveBeenCalledWith(MOCK_SESSION_ID, NOW);
+      expect(RedisService.setJSON).toHaveBeenCalledWith(
+        CacheKeys.SESSION(MOCK_SESSION_ID),
+        expect.objectContaining({ lastAccessed: NOW }),
+        expect.any(Number),
+      );
     });
   });
 
   describe("deleteSession", () => {
-    it("should delete session from both Redis and Firestore", async () => {
+    it("should delete session from both Redis and the database", async () => {
       await SessionService.deleteSession(MOCK_SESSION_ID);
 
       expect(RedisService.delete).toHaveBeenCalledWith(CacheKeys.SESSION(MOCK_SESSION_ID));
-      expect(db.deleteDocument).toHaveBeenCalledWith(SESSIONS_COLLECTION, MOCK_SESSION_ID);
+      expect(mockedRepos.sessions.delete).toHaveBeenCalledWith(MOCK_SESSION_ID);
     });
   });
 
@@ -135,7 +183,7 @@ describe("SessionService", () => {
 
     it("should return null if session not found", async () => {
       (RedisService.getJSON as jest.Mock).mockResolvedValue(null);
-      (db.getDocument as jest.Mock).mockResolvedValue(null);
+      mockedRepos.sessions.getById.mockResolvedValue(null);
 
       const result = await SessionService.getGoogleRefreshToken("non-existent-session");
 

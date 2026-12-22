@@ -1,5 +1,7 @@
 import { ErrorRequestHandler, Request, Response, NextFunction } from "express";
-import Logger from "@/lib/logger";
+import { DrizzleQueryError } from "drizzle-orm";
+import pg, { type DatabaseError } from "pg";
+import Logger, { type LogMeta } from "@/lib/logger";
 import { getRequestMetadata } from "@/utils/request.utils";
 
 /**
@@ -73,6 +75,30 @@ export class AccessDeniedException extends HttpException {
   }
 }
 
+// Database errors carry the SQL text and bound parameters (user data) in their message and
+// fields, so only identifying fields are logged for them.
+function describeError(error: unknown): LogMeta {
+  if (!(error instanceof Error)) return { name: typeof error };
+  // Neither DrizzleQueryError nor pg's DatabaseError sets a useful `name`.
+  const name = error.constructor.name;
+  const pgError = [error, error.cause].find(
+    (e): e is DatabaseError => e instanceof pg.DatabaseError,
+  );
+  if (pgError) {
+    const { code, constraint, table, column } = pgError;
+    return { name, code, constraint, table, column };
+  }
+  if (error instanceof DrizzleQueryError) {
+    const { cause } = error;
+    return {
+      name,
+      cause: cause instanceof Error ? cause.constructor.name : typeof cause,
+      code: (cause as NodeJS.ErrnoException | undefined)?.code,
+    };
+  }
+  return { name, message: error.message };
+}
+
 /**
  * Error handling middleware. Takes the error and sends back the status of it and the message
  */
@@ -99,12 +125,11 @@ export const errorHandler: ErrorRequestHandler = (
     res.status(error.status).json({ ...additionalErrorInfo, message: error.message });
   } else {
     Logger.error("errorHandler encountered unexpected error", {
-      error,
+      error: describeError(error),
       method: req.method,
       path: req.path,
       requestMetadata: getRequestMetadata(req),
     });
-    res.status(500).json({ message: JSON.stringify(error) });
-    throw error;
+    res.status(500).json({ message: "Internal server error" });
   }
 };
