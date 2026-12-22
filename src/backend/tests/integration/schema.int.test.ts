@@ -1,4 +1,4 @@
-import { count, eq } from "drizzle-orm";
+import { count, eq, sql } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import {
   gamePlays,
@@ -38,14 +38,20 @@ async function countRows(table: PgTable) {
   return n;
 }
 
+async function makeGameRefs() {
+  return { playlistId: (await makePlaylist()).id, trackId: (await makeTrack()).id };
+}
+
 describe("schema constraints", () => {
   it.each([
     {
       constraint: "tracks_preview_check",
+      case: "unavailable track with a preview",
       violate: () => makeTrack({ previewUnavailable: true, previewUrl: "https://p.scdn.co/x" }),
     },
     {
       constraint: "playlists_source_check",
+      case: "main playlist with a Spotify ID",
       violate: () =>
         getTestDb()
           .insert(playlists)
@@ -53,10 +59,11 @@ describe("schema constraints", () => {
     },
     {
       constraint: "playlists_source_check",
+      case: "Spotify playlist without an ID",
       violate: () =>
         getTestDb().insert(playlists).values({ source: "spotify", spotifyPlaylistId: null }),
     },
-  ])("$constraint rejects an invalid row", async ({ constraint, violate }) => {
+  ])("$constraint rejects a $case", async ({ constraint, violate }) => {
     expect(await rejection(violate())).toMatchObject({ code: CHECK_VIOLATION, constraint });
   });
 
@@ -83,6 +90,14 @@ describe("schema constraints", () => {
       },
     },
     {
+      constraint: "playlist_tracks_playlist_id_position_pk",
+      violate: async () => {
+        const { playlistId, trackId } = await makeGameRefs();
+        await makePlaylistTrack(playlistId, 0, trackId);
+        return makePlaylistTrack(playlistId, 0, (await makeTrack()).id);
+      },
+    },
+    {
       constraint: "playlist_resets_uniq",
       violate: async () => {
         const playlist = await makePlaylist();
@@ -93,7 +108,7 @@ describe("schema constraints", () => {
     {
       constraint: "games_playlist_date",
       violate: async () => {
-        const refs = { playlistId: (await makePlaylist()).id, trackId: (await makeTrack()).id };
+        const refs = await makeGameRefs();
         const game = await makeGame(refs);
         return makeGame(refs, { gameDate: game.gameDate });
       },
@@ -101,7 +116,7 @@ describe("schema constraints", () => {
     {
       constraint: "games_playlist_number",
       violate: async () => {
-        const refs = { playlistId: (await makePlaylist()).id, trackId: (await makeTrack()).id };
+        const refs = await makeGameRefs();
         const game = await makeGame(refs);
         return makeGame(refs, { gameNumber: game.gameNumber });
       },
@@ -110,7 +125,7 @@ describe("schema constraints", () => {
       constraint: "game_plays_user_game",
       violate: async () => {
         const user = await makeUser();
-        const refs = { playlistId: (await makePlaylist()).id, trackId: (await makeTrack()).id };
+        const refs = await makeGameRefs();
         const game = await makeGame(refs);
         await makeGamePlay({ userSub: user.googleSub, gameId: game.id });
         return makeGamePlay({ userSub: user.googleSub, gameId: game.id });
@@ -128,10 +143,7 @@ describe("schema constraints", () => {
     {
       constraint: "game_plays_user_sub_users_google_sub_fk",
       violate: async () => {
-        const game = await makeGame({
-          playlistId: (await makePlaylist()).id,
-          trackId: (await makeTrack()).id,
-        });
+        const game = await makeGame(await makeGameRefs());
         return makeGamePlay({ userSub: "no-such-user", gameId: game.id });
       },
     },
@@ -163,6 +175,29 @@ describe("schema constraints", () => {
     expect(await rejection(violate())).toMatchObject({ code: FOREIGN_KEY_VIOLATION, constraint });
   });
 
+  it.each([
+    {
+      constraint: "playlist_tracks_track_id_tracks_id_fk",
+      reference: async (trackId: number) =>
+        makePlaylistTrack((await makePlaylist()).id, 0, trackId),
+    },
+    {
+      constraint: "games_track_id_tracks_id_fk",
+      reference: async (trackId: number) =>
+        makeGame({ playlistId: (await makePlaylist()).id, trackId }),
+    },
+  ])(
+    "$constraint keeps a referenced track from being deleted",
+    async ({ constraint, reference }) => {
+      const track = await makeTrack();
+      await reference(track.id);
+
+      expect(
+        await rejection(getTestDb().delete(tracks).where(eq(tracks.id, track.id))),
+      ).toMatchObject({ code: FOREIGN_KEY_VIOLATION, constraint });
+    },
+  );
+
   it("accepts the same track at two positions of one playlist", async () => {
     const playlist = await makePlaylist();
     const track = await makeTrack();
@@ -172,40 +207,51 @@ describe("schema constraints", () => {
     expect(await countRows(playlistTracks)).toBe(2);
   });
 
-  it("cascades deletes from users, playlists and games, but keeps played tracks", async () => {
+  it("cascades deletes from playlists to their games and plays, and from users to sessions", async () => {
     const user = await makeUser();
     await makeSession(user.googleSub);
-    const playlist = await makePlaylist();
-    const track = await makeTrack();
-    await makePlaylistTrack(playlist.id, 0, track.id);
-    await makePlaylistReset(playlist.id);
-    const game = await makeGame({ playlistId: playlist.id, trackId: track.id });
+    const { playlistId, trackId } = await makeGameRefs();
+    await makePlaylistTrack(playlistId, 0, trackId);
+    await makePlaylistReset(playlistId);
+    const game = await makeGame({ playlistId, trackId });
     await makeGamePlay({ userSub: user.googleSub, gameId: game.id });
 
-    expect(
-      await rejection(getTestDb().delete(tracks).where(eq(tracks.id, track.id))),
-    ).toMatchObject({ code: FOREIGN_KEY_VIOLATION });
-
-    await getTestDb().delete(users).where(eq(users.googleSub, user.googleSub));
-    expect(await countRows(sessions)).toBe(0);
-    expect(await countRows(gamePlays)).toBe(0);
-
-    await getTestDb().delete(playlists).where(eq(playlists.id, playlist.id));
+    await getTestDb().delete(playlists).where(eq(playlists.id, playlistId));
     expect(await countRows(playlistTracks)).toBe(0);
     expect(await countRows(playlistResets)).toBe(0);
     expect(await countRows(games)).toBe(0);
-    expect(await countRows(tracks)).toBe(1);
+    expect(await countRows(gamePlays)).toBe(0);
+    expect(await countRows(sessions)).toBe(1);
+
+    await getTestDb().delete(users).where(eq(users.googleSub, user.googleSub));
+    expect(await countRows(sessions)).toBe(0);
   });
 
-  it("truncateAll empties every table and restarts IDs", async () => {
-    await makeTrack();
-    const second = await makeTrack();
-    expect(second.id).toBe(2);
+  it("truncateAll empties every table in the database and restarts IDs", async () => {
+    const user = await makeUser();
+    await makeSession(user.googleSub);
+    const refs = await makeGameRefs();
+    await makePlaylistTrack(refs.playlistId, 0, refs.trackId);
+    await makePlaylistReset(refs.playlistId);
+    const game = await makeGame(refs);
+    await makeGamePlay({ userSub: user.googleSub, gameId: game.id });
 
     await truncateAll();
-    const afterTruncate = await makeTrack();
 
-    expect(afterTruncate.id).toBe(1);
-    expect(await countRows(tracks)).toBe(1);
+    // Read the catalog rather than the schema module, so a table the helper misses still fails.
+    const { rows } = await getTestDb().execute<{ table_name: string }>(
+      sql`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`,
+    );
+    const rowCounts: Record<string, number> = {};
+    for (const { table_name } of rows) {
+      const result = await getTestDb().execute<{ n: number }>(
+        sql`SELECT count(*)::int AS n FROM ${sql.identifier(table_name)}`,
+      );
+      rowCounts[table_name] = result.rows[0].n;
+    }
+    const tables = Object.keys(rowCounts);
+    expect(tables.length).toBeGreaterThan(0);
+    expect(rowCounts).toEqual(Object.fromEntries(tables.map((table) => [table, 0])));
+    expect((await makeTrack()).id).toBe(1);
   });
 });
