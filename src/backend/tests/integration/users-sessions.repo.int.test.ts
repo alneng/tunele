@@ -1,18 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { sql } from "drizzle-orm";
 import { SessionsRepo } from "@/db/repos/sessions.repo";
 import { UsersRepo } from "@/db/repos/users.repo";
 import { sessions } from "@/db/schema";
-import { getTestDb } from "@test/helpers/pg";
+import { dbNow, getTestDb } from "@test/helpers/pg";
 import { makeSession, makeUser } from "@test/factories/users";
 
 const MINUTE = 60 * 1000;
-
-// The container's clock can drift from the host's, so time bounds come from the database.
-async function dbNow() {
-  const { rows } = await getTestDb().execute<{ now: Date }>(sql`SELECT clock_timestamp() AS now`);
-  return new Date(rows[0].now);
-}
 
 async function sessionIds() {
   const rows = await getTestDb().select({ id: sessions.sessionId }).from(sessions);
@@ -110,5 +103,18 @@ describe("getById", () => {
     await makeSession((await makeUser()).googleSub);
 
     expect(await lookup()).toBeNull();
+  });
+});
+
+describe("SessionsRepo with a malformed session ID", () => {
+  it("finds nothing and changes nothing, instead of failing the uuid cast", async () => {
+    const user = await makeUser();
+    const session = await makeSession(user.googleSub);
+    const repo = new SessionsRepo(getTestDb());
+
+    await expect(repo.getById("not-a-uuid")).resolves.toBeNull();
+    await expect(repo.touch("not-a-uuid", new Date())).resolves.toBeUndefined();
+    await expect(repo.delete("not-a-uuid")).resolves.toBeUndefined();
+    expect(await sessionIds()).toEqual([session.sessionId]);
   });
 });
