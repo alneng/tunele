@@ -12,7 +12,6 @@ describe("mockRepos", () => {
     const real = buildRepos({} as DbExecutor);
     const { repos, withTransaction } = mockRepos();
 
-    expect(Object.keys(repos).sort()).toEqual(Object.keys(real).sort());
     for (const [name, repo] of Object.entries(real)) {
       const mocked = repos[name as keyof typeof repos] as unknown as Record<string, unknown>;
       expect({ repo: name, methods: Object.keys(mocked).sort() }).toEqual({

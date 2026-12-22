@@ -1,4 +1,4 @@
-import { getTableName, is, sql } from "drizzle-orm";
+import { count, getTableName, is, sql, type SQL } from "drizzle-orm";
 import { PgTable } from "drizzle-orm/pg-core";
 import config from "@/config";
 import { db } from "@/db";
@@ -34,6 +34,30 @@ export const tableNames = (Object.values(schema) as unknown[])
 export function getTestDb() {
   assertTestDatabase();
   return db;
+}
+
+/** The database's current time; the container's clock can drift from the host's. */
+export async function dbNow(): Promise<Date> {
+  const { rows } = await getTestDb().execute<{ now: string }>(sql`SELECT clock_timestamp() AS now`);
+  return new Date(rows[0].now);
+}
+
+export async function countRows(table: PgTable, where?: SQL): Promise<number> {
+  const [{ n }] = await getTestDb().select({ n: count() }).from(table).where(where);
+  return n;
+}
+
+/** Polls until some backend is waiting on a lock held by `pid`. */
+export async function waitUntilBlockedBy(pid: number, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const { rows } = await getTestDb().execute<{ blocked: boolean }>(
+      sql`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))) AS blocked`,
+    );
+    if (rows[0].blocked) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`No backend waited on pid ${pid} within ${timeoutMs} ms`);
 }
 
 export async function truncateAll() {
