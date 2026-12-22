@@ -241,25 +241,39 @@ describe("GamesRepo", () => {
   });
 
   describe("idsByNumber", () => {
-    it("maps the playlist's existing game numbers to game IDs and omits the rest", async () => {
+    it("finds the game ID of each existing (playlist, number) pair and omits the rest", async () => {
       const one = await makeGame({ playlistId, trackId: track.id }, { gameNumber: 1 });
       await makeGame({ playlistId, trackId: track.id }, { gameNumber: 2 });
       const five = await makeGame({ playlistId, trackId: track.id }, { gameNumber: 5 });
       const otherPlaylist = await makePlaylist();
-      await makeGame({ playlistId: otherPlaylist.id, trackId: track.id }, { gameNumber: 3 });
+      const otherThree = await makeGame(
+        { playlistId: otherPlaylist.id, trackId: track.id },
+        { gameNumber: 3 },
+      );
 
-      expect(await repo.idsByNumber(playlistId, [1, 3, 5, 9])).toEqual(
-        new Map([
-          [1, one.id],
-          [5, five.id],
+      const found = await repo.idsByNumber([
+        { playlistId, gameNumber: 1 },
+        { playlistId, gameNumber: 3 },
+        { playlistId, gameNumber: 5 },
+        { playlistId, gameNumber: 9 },
+        { playlistId: otherPlaylist.id, gameNumber: 1 },
+        { playlistId: otherPlaylist.id, gameNumber: 3 },
+      ]);
+
+      expect(found).toHaveLength(3);
+      expect(found).toEqual(
+        expect.arrayContaining([
+          { playlistId, gameNumber: 1, id: one.id },
+          { playlistId, gameNumber: 5, id: five.id },
+          { playlistId: otherPlaylist.id, gameNumber: 3, id: otherThree.id },
         ]),
       );
     });
 
-    it("returns an empty map for no numbers without querying", async () => {
+    it("returns nothing for no pairs without querying", async () => {
       const offline = new GamesRepo({} as DbExecutor);
 
-      expect(await offline.idsByNumber(playlistId, [])).toEqual(new Map());
+      expect(await offline.idsByNumber([])).toEqual([]);
     });
   });
 });

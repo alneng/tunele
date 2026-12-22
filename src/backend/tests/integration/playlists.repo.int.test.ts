@@ -5,6 +5,7 @@ import {
   eligiblePositionsQuery,
   PlaylistsRepo,
 } from "@/db/repos/playlists.repo";
+import type { DbExecutor } from "@/db/registry";
 import { playlistResets, playlists, playlistTracks } from "@/db/schema";
 import { countRows, dbNow, getTestDb, waitUntilBlockedBy } from "@test/helpers/pg";
 import { setupMainPlaylist } from "@test/helpers/setupMainPlaylist";
@@ -289,6 +290,22 @@ describe("playlist rows", () => {
     expect(await repo().getBySpotifyId(other.spotifyPlaylistId!)).toMatchObject({
       spotifySnapshotId: "untouched",
     });
+  });
+
+  it("idsBySpotifyId maps stored Spotify playlist IDs and omits unknown ones", async () => {
+    await setupMainPlaylist();
+    const a = await makePlaylist();
+    const b = await makePlaylist();
+
+    expect(
+      await repo().idsBySpotifyId([a.spotifyPlaylistId!, "u".repeat(22), b.spotifyPlaylistId!]),
+    ).toEqual(
+      new Map([
+        [a.spotifyPlaylistId!, a.id],
+        [b.spotifyPlaylistId!, b.id],
+      ]),
+    );
+    expect(await new PlaylistsRepo({} as DbExecutor).idsBySpotifyId([])).toEqual(new Map());
   });
 
   it("getMainPlaylistId keeps no ID read inside a transaction that rolled back", async () => {

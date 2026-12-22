@@ -43,30 +43,36 @@ export default class UserService {
     await assertUserExists(userId);
 
     const { written, dropped } = await withTransaction(async (tx) => {
-      const plays: GamePlayInput[] = [];
+      // A bounded number of statements however many playlists the body names, since each one is
+      // a round trip on a connection this transaction holds.
+      const mainId = data.main.length > 0 ? await tx.playlists.getMainPlaylistId() : null;
+      const customIds = await tx.playlists.idsBySpotifyId(Object.keys(data.custom));
+
+      const wanted: { playlistId: number; result: GameResult }[] = [];
       let dropped = 0;
-
-      const collect = async (playlistId: number | null, results: GameResult[]) => {
-        if (playlistId === null) {
-          dropped += results.length;
-          return;
-        }
-        const gameIds = await tx.games.idsByNumber(
-          playlistId,
-          results.map((result) => result.id),
-        );
-        for (const { id, score, hasStarted, hasFinished, guessList } of results) {
-          const gameId = gameIds.get(id);
-          if (gameId === undefined) dropped += 1;
-          else plays.push({ gameId, score, hasStarted, hasFinished, guessList });
-        }
+      const collect = (playlistId: number | null | undefined, results: GameResult[]) => {
+        if (playlistId == null) dropped += results.length;
+        else for (const result of results) wanted.push({ playlistId, result });
       };
-
-      if (data.main.length > 0) await collect(await tx.playlists.getMainPlaylistId(), data.main);
+      collect(mainId, data.main);
       for (const [spotifyPlaylistId, results] of Object.entries(data.custom)) {
-        if (results.length === 0) continue;
-        const playlist = await tx.playlists.getBySpotifyId(spotifyPlaylistId);
-        await collect(playlist?.id ?? null, results);
+        collect(customIds.get(spotifyPlaylistId), results);
+      }
+
+      const found = await tx.games.idsByNumber(
+        wanted.map(({ playlistId, result }) => ({ playlistId, gameNumber: result.id })),
+      );
+      const gameIds = new Map(found.map((g) => [`${g.playlistId}:${g.gameNumber}`, g.id]));
+
+      const plays: GamePlayInput[] = [];
+      for (const { playlistId, result } of wanted) {
+        const gameId = gameIds.get(`${playlistId}:${result.id}`);
+        if (gameId === undefined) {
+          dropped += 1;
+          continue;
+        }
+        const { score, hasStarted, hasFinished, guessList } = result;
+        plays.push({ gameId, score, hasStarted, hasFinished, guessList });
       }
 
       const written = plays.length > 0 ? await tx.gamePlays.upsertMany(userId, plays) : 0;

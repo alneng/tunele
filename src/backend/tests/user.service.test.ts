@@ -63,10 +63,11 @@ describe("UserService", () => {
     mocked.gamePlays.listByUser.mockResolvedValue([]);
     mocked.gamePlays.upsertMany.mockResolvedValue(0);
     mocked.playlists.getMainPlaylistId.mockResolvedValue(MAIN_PLAYLIST_ID);
-    mocked.playlists.getBySpotifyId.mockImplementation(async (id) =>
-      id === KNOWN_KEY ? knownPlaylist : null,
+    mocked.playlists.idsBySpotifyId.mockImplementation(
+      async (ids) =>
+        new Map(ids.filter((id) => id === KNOWN_KEY).map((id) => [id, knownPlaylist.id])),
     );
-    mocked.games.idsByNumber.mockResolvedValue(new Map());
+    mocked.games.idsByNumber.mockResolvedValue([]);
   });
 
   it.each([
@@ -110,29 +111,46 @@ describe("UserService", () => {
     it("writes only results whose playlist and game exist, with game IDs from the database", async () => {
       const mainKnown = result(1, { score: 0, hasFinished: false });
       const mainUnknownGame = result(2);
+      // Game 5 exists only in the custom playlist, so the main result with that number is unknown.
+      const mainNumberOfOtherPlaylist = result(5);
       const customKnown = result(5, { score: 6 });
       // Fields the client has no say over must not reach the write.
       const tampered = { ...customKnown, gameId: 999, userSub: "someone-else" } as GameResult;
       const body: SavedGameData = {
-        main: [mainKnown, mainUnknownGame],
+        main: [mainKnown, mainUnknownGame, mainNumberOfOtherPlaylist],
         custom: { [KNOWN_KEY]: [tampered], [UNKNOWN_KEY]: [result(7), result(8)] },
       };
-      mocked.games.idsByNumber.mockImplementation(async (playlistId) =>
-        playlistId === MAIN_PLAYLIST_ID ? new Map([[1, 101]]) : new Map([[5, 205]]),
+      const storedGames = [
+        { playlistId: MAIN_PLAYLIST_ID, gameNumber: 1, id: 101 },
+        { playlistId: knownPlaylist.id, gameNumber: 5, id: 205 },
+      ];
+      mocked.games.idsByNumber.mockImplementation(async (refs) =>
+        storedGames.filter((game) =>
+          refs.some(
+            (ref) => ref.playlistId === game.playlistId && ref.gameNumber === game.gameNumber,
+          ),
+        ),
       );
       mocked.gamePlays.upsertMany.mockResolvedValue(2);
       const warn = jest.spyOn(Logger, "warn").mockImplementation(() => undefined);
 
       await UserService.updateUserData(USER_ID, body);
 
-      expect(mocked.games.idsByNumber).toHaveBeenCalledTimes(2);
-      expect(mocked.games.idsByNumber).toHaveBeenCalledWith(MAIN_PLAYLIST_ID, [1, 2]);
-      expect(mocked.games.idsByNumber).toHaveBeenCalledWith(knownPlaylist.id, [5]);
-      expect(mocked.playlists.getBySpotifyId.mock.calls).toEqual([[KNOWN_KEY], [UNKNOWN_KEY]]);
+      expect(mocked.playlists.idsBySpotifyId.mock.calls).toEqual([[[KNOWN_KEY, UNKNOWN_KEY]]]);
+      expect(mocked.games.idsByNumber.mock.calls).toEqual([
+        [
+          [
+            { playlistId: MAIN_PLAYLIST_ID, gameNumber: 1 },
+            { playlistId: MAIN_PLAYLIST_ID, gameNumber: 2 },
+            { playlistId: MAIN_PLAYLIST_ID, gameNumber: 5 },
+            { playlistId: knownPlaylist.id, gameNumber: 5 },
+          ],
+        ],
+      ]);
       expect(mocked.gamePlays.upsertMany.mock.calls).toStrictEqual([
         [USER_ID, [play(101, mainKnown), play(205, customKnown)]],
       ]);
-      expect(warn).toHaveBeenCalledWith(expect.any(String), { userId: USER_ID, dropped: 3 });
+      expect(warn).toHaveBeenCalledWith(expect.any(String), { userId: USER_ID, dropped: 4 });
     });
 
     it.each([
@@ -141,7 +159,9 @@ describe("UserService", () => {
     ])(
       "responds $status when $written rows are written, with the data read back afterwards",
       async ({ written, status }) => {
-        mocked.games.idsByNumber.mockResolvedValue(new Map([[3, 103]]));
+        mocked.games.idsByNumber.mockResolvedValue([
+          { playlistId: MAIN_PLAYLIST_ID, gameNumber: 3, id: 103 },
+        ]);
         mocked.gamePlays.upsertMany.mockResolvedValue(written);
         mocked.gamePlays.listByUser.mockResolvedValue(storedRows);
 
