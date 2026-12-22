@@ -177,6 +177,14 @@ class Transformer {
     const latest = snapshots[snapshots.length - 1].doc.data.tracklist ?? [];
     this.addPlaylistTracks(MAIN_PLAYLIST_KEY, latest);
 
+    // Snapshots are sorted, so each date keeps its latest reset.
+    const latestResetOn = new Map(
+      snapshots.map(({ createdAt }) => [
+        DateTime.fromJSDate(createdAt, { zone: EASTERN }).toISODate(),
+        createdAt,
+      ]),
+    );
+
     for (const doc of this.source.gameTracks) {
       // The server looks main games up by document ID, so a differing `date` field would serve a
       // different puzzle than the one migrated.
@@ -187,10 +195,15 @@ class Transformer {
       const ref = { collection: "gameTracks", doc: doc.id, field: "createdAt" };
       let createdAt: Date | null;
       if (game.createdAt === undefined) {
-        createdAt = this.timestamp(parseEasternTimestamp, `${game.date} 00:00:00`, ref);
+        // A day's reset and its game were created in one request, so a game must not sort
+        // before its date's reset, or eligibility would treat its track as unplayed.
+        createdAt =
+          latestResetOn.get(game.date) ??
+          this.timestamp(parseEasternTimestamp, `${game.date} 00:00:00`, ref);
         this.report.fallbacks.push({
           table: "games",
-          reason: "createdAt missing; used game_date at 00:00 America/New_York",
+          reason:
+            "createdAt missing; used the latest main reset on game_date, else game_date at 00:00 America/New_York",
           ref: { playlist: MAIN_PLAYLIST_KEY, gameNumber: game.id },
         });
       } else {

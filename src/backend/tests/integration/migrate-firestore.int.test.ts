@@ -1,5 +1,7 @@
 import { sql } from "drizzle-orm";
 import { buildRepos } from "@/db/registry";
+import { eligiblePositionsQuery } from "@/db/repos/playlists.repo";
+import { playlists } from "@/db/schema";
 import type { CliDeps } from "../../scripts/migrate-firestore/cli";
 import { run } from "../../scripts/migrate-firestore/cli";
 import { load } from "../../scripts/migrate-firestore/load";
@@ -15,7 +17,11 @@ import {
   backfillSource,
   customPlaylist,
   entry,
+  game,
+  mainGame,
+  mainSnapshot,
   sid,
+  sourceOf,
 } from "@test/fixtures/migrate-firestore.fixtures";
 
 async function dump() {
@@ -49,6 +55,24 @@ describe("migrate-firestore load and validate", () => {
       failures: [],
       allowedExceptions: [{ playlist: "plDup", position: 2, spotifyId: sid("x") }],
     });
+  });
+
+  it("counts a main game without createdAt as played after its own day's reset", async () => {
+    const source = sourceOf({
+      allTracks: [
+        mainSnapshot("2024-06-02 00:00:03", [entry("a"), entry("b", { playedBefore: true })]),
+      ],
+      gameTracks: [mainGame(game("b", 1, "2024-06-02"))],
+    });
+
+    const { result, validation } = await loadAndValidate(source);
+
+    expect(result.rows.games[0].createdAt.getTime()).toBeGreaterThanOrEqual(
+      result.rows.playlistResets[0].resetAt.getTime(),
+    );
+    const [{ id }] = await getTestDb().select({ id: playlists.id }).from(playlists);
+    expect((await eligiblePositionsQuery(getTestDb(), id)).map((p) => p.position)).toEqual([0]);
+    expect(validation.ok).toBe(true);
   });
 
   it("truncates, restarts identities and reproduces every table exactly on a second load", async () => {

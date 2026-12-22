@@ -172,6 +172,29 @@ describe("migrate-firestore transform", () => {
     expect(rows.games[0].createdAt.toISOString()).toBe(utc);
   });
 
+  it.each([
+    ["the latest reset on its date", "2024-06-02", "2024-06-02T04:00:05.000Z"],
+    ["00:00 Eastern on a date without a reset", "2024-06-03", "2024-06-03T04:00:00.000Z"],
+  ])("dates a main game without createdAt at %s", (_label, date, utc) => {
+    const { rows, report } = transform(
+      sourceOf({
+        allTracks: [
+          mainSnapshot("2024-06-02 00:00:03", [entry("a")]),
+          mainSnapshot("2024-06-02 00:00:05", [entry("a")]),
+          mainSnapshot("2024-06-01 23:59:59", [entry("a")]),
+        ],
+        gameTracks: [mainGame(game("a", 1, date))],
+      }),
+      NOW,
+    );
+
+    expect(rows.games[0].createdAt.toISOString()).toBe(utc);
+    expect(report.fallbacks).toEqual([
+      expect.objectContaining({ table: "games", ref: { playlist: "main", gameNumber: 1 } }),
+    ]);
+    expect(report.fatal).toEqual([]);
+  });
+
   it("rejects a malformed Eastern timestamp", () => {
     expect(parseEasternTimestamp("2024-03-09T12:00:00Z")).toBeNull();
   });
