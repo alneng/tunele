@@ -1,4 +1,5 @@
-import type { SessionData, FirestoreSessionData, UserIdentity } from "@/types/session.types";
+import type { Session } from "@/db/repos/sessions.repo";
+import type { SessionData, UserIdentity } from "@/types/session.types";
 
 /** Default session ID for tests that don't mock generateUUID */
 export const DEFAULT_SESSION_ID = "test-session";
@@ -23,8 +24,8 @@ export const ENCRYPTED_REFRESH_TOKEN = `encrypted_${TEST_REFRESH_TOKEN}`;
 const ONE_DAY_MS = 86400000;
 
 /**
- * Creates a mock session for Redis/in-memory use (Date objects).
- * Use createFirestoreSession for Firestore format (ISO strings).
+ * Creates a mock session as the service returns it.
+ * Use createSessionRow for the database row shape.
  */
 export function createMockSession(
   overrides: Partial<SessionData> & Record<string, unknown> = {},
@@ -58,33 +59,33 @@ export function createExpiredSession(
 }
 
 /**
- * Converts Date fields to ISO strings for Firestore format.
+ * Creates a mock `sessions` row as the repo returns it.
  */
-function toFirestoreDates(session: SessionData): FirestoreSessionData {
+export function createSessionRow(overrides: Partial<Session> = {}): Session {
   return {
-    ...session,
-    createdAt: session.createdAt.toISOString(),
-    expiresAt: session.expiresAt.toISOString(),
-    lastAccessed: session.lastAccessed.toISOString(),
+    sessionId: DEFAULT_SESSION_ID,
+    userSub: TEST_USER_IDENTITY.sub,
+    email: TEST_USER_IDENTITY.email,
+    name: TEST_USER_IDENTITY.name,
+    googleRefreshToken: ENCRYPTED_REFRESH_TOKEN,
+    ipAddress: null,
+    createdAt: new Date(),
+    expiresAt: new Date(Date.now() + ONE_DAY_MS),
+    lastAccessed: new Date(),
+    ...overrides,
   };
 }
 
 /**
- * Creates a mock session in Firestore format (ISO date strings).
+ * Creates an expired mock `sessions` row.
  */
-export function createFirestoreSession(
-  overrides: Partial<SessionData> & Record<string, unknown> = {},
-): FirestoreSessionData {
-  return toFirestoreDates(createMockSession(overrides));
-}
-
-/**
- * Creates an expired session in Firestore format.
- */
-export function createExpiredFirestoreSession(
-  overrides: Partial<SessionData> & Record<string, unknown> = {},
-): FirestoreSessionData {
-  return toFirestoreDates(createExpiredSession(overrides));
+export function createExpiredSessionRow(overrides: Partial<Session> = {}): Session {
+  return createSessionRow({
+    createdAt: new Date(Date.now() - ONE_DAY_MS * 8),
+    expiresAt: new Date(Date.now() - ONE_DAY_MS),
+    lastAccessed: new Date(Date.now() - ONE_DAY_MS),
+    ...overrides,
+  });
 }
 
 /**
@@ -93,8 +94,8 @@ export function createExpiredFirestoreSession(
 export const sessionServiceFixtures = {
   createMockSession: (overrides: Record<string, unknown> = {}) =>
     createMockSession({ sessionId: MOCK_SESSION_ID, ...overrides }),
-  createFirestoreSession: (overrides: Record<string, unknown> = {}) =>
-    createFirestoreSession({ sessionId: MOCK_SESSION_ID, ...overrides }),
-  createExpiredFirestoreSession: (overrides: Record<string, unknown> = {}) =>
-    createExpiredFirestoreSession({ sessionId: MOCK_SESSION_ID, ...overrides }),
+  createSessionRow: (overrides: Partial<Session> = {}) =>
+    createSessionRow({ sessionId: MOCK_SESSION_ID, ...overrides }),
+  createExpiredSessionRow: (overrides: Partial<Session> = {}) =>
+    createExpiredSessionRow({ sessionId: MOCK_SESSION_ID, ...overrides }),
 };
