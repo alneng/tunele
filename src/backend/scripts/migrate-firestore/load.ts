@@ -13,17 +13,19 @@ import {
   tracks,
   users,
 } from "@/db/schema";
-import { MAIN_PLAYLIST_KEY, type PlaylistKey, type RowSets, type TableName } from "./types";
+import {
+  MAIN_PLAYLIST_KEY,
+  gameKey,
+  type PlaylistKey,
+  type RowSets,
+  type TableName,
+} from "./types";
 
 export type LoadSummary = Record<TableName, number>;
 
 const APP_TABLES = (Object.values(schema) as unknown[]).filter((value): value is PgTable =>
   is(value, PgTable),
 );
-
-export function gameKey(playlistKey: PlaylistKey, gameNumber: number): string {
-  return `${playlistKey}#${gameNumber}`;
-}
 
 function resolve<K, V>(ids: Map<K, V>, key: K, what: string): V {
   const id = ids.get(key);

@@ -3,6 +3,7 @@ import { DateTime } from "luxon";
 import {
   COLLECTIONS,
   MAIN_PLAYLIST_KEY,
+  gameKey,
   type DriftCase,
   type FatalIssue,
   type FirestoreExport,
@@ -49,7 +50,7 @@ export function parseEasternTimestamp(value: unknown): Date | null {
  * Custom game dates and reset labels both become 00:00 UTC, so a game on its reset day lands
  * exactly on the reset instant and the eligibility query's `>=` still counts it as played.
  */
-export function parseUtcDateLabel(value: unknown): Date | null {
+function parseUtcDateLabel(value: unknown): Date | null {
   if (typeof value !== "string") return null;
   const parsed = DateTime.fromFormat(value, "yyyy-MM-dd", { zone: "utc" });
   return parsed.isValid ? parsed.toJSDate() : null;
@@ -230,7 +231,7 @@ class Transformer {
       createdAt,
     });
 
-    let updatedAt = createdAt;
+    let updatedAt: Date | null = createdAt;
     if (playlist.updatedAt === undefined) {
       this.report.fallbacks.push({
         table: "tracks",
@@ -238,9 +239,11 @@ class Transformer {
         ref: { playlist: playlistId },
       });
     } else {
-      updatedAt =
-        this.timestamp(parseEasternTimestamp, playlist.updatedAt, { ...ref, field: "updatedAt" }) ??
-        createdAt;
+      updatedAt = this.timestamp(parseEasternTimestamp, playlist.updatedAt, {
+        ...ref,
+        field: "updatedAt",
+      });
+      if (!updatedAt) return;
     }
 
     const tracklist = playlist.tracklist ?? [];
@@ -567,10 +570,6 @@ class Transformer {
       this.rows.gamePlays.push(...[...kept.values()].map(({ row }) => row));
     }
   }
-}
-
-function gameKey(playlistKey: PlaylistKey, gameNumber: number): string {
-  return `${playlistKey}#${gameNumber}`;
 }
 
 // Node accepts an IPv6 zone ID such as fe80::1%eth0, but Postgres inet rejects any.

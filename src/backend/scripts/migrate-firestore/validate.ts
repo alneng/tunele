@@ -20,7 +20,7 @@ import type { GameResult, SavedGameData } from "@/types/game.types";
 import { parseEasternTimestamp, spotifyIdFromUrl } from "./transform";
 import {
   MAIN_PLAYLIST_KEY,
-  type DroppedRow,
+  type RowIssue,
   type FirestoreExport,
   type IssueRef,
   type PlaylistKey,
@@ -30,12 +30,12 @@ import {
   type TransformResult,
 } from "./types";
 
-export type CheckName = "rowCounts" | "content" | "userApi" | "eligibility" | "games";
+type CheckName = "rowCounts" | "content" | "userApi" | "eligibility" | "games";
 
 export const CHECKS: CheckName[] = ["rowCounts", "content", "userApi", "eligibility", "games"];
 
 /** One mismatch. `ref` holds natural keys only; `fields` names what differs, never the values. */
-export type ValidationFailure = {
+type ValidationFailure = {
   check: CheckName;
   table?: TableName;
   ref: IssueRef;
@@ -47,7 +47,7 @@ export type ValidationFailure = {
  * A position Firestore offers but Postgres does not, because Postgres tracks plays per track and
  * the same track was played at another position of the list.
  */
-export type EligibilityException = { playlist: PlaylistKey; position: number; spotifyId: string };
+type EligibilityException = { playlist: PlaylistKey; position: number; spotifyId: string };
 
 /**
  * Whether a position Firestore flags nullPreview, but whose track Postgres can pick, passes
@@ -133,7 +133,7 @@ const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
  * Row counts derived from the source documents, not from the transform's rows, so a transform
  * that skips a document without recording the drop fails this check.
  */
-function expectedCounts(source: FirestoreExport, dropped: DroppedRow[]): Record<TableName, number> {
+function expectedCounts(source: FirestoreExport, dropped: RowIssue[]): Record<TableName, number> {
   const custom = source.customPlaylists.map((doc) => doc.data);
   const games = [
     ...source.gameTracks.map((doc) => doc.data),
@@ -327,11 +327,7 @@ async function checkContent(db: DbExecutor, result: TransformResult) {
  * The saved data Firestore served this user, minus the results the transform dropped, in the
  * order the API returns. Drops name a result by its index, so a kept duplicate is told apart.
  */
-export function expectedSavedData(
-  userSub: string,
-  user: RawUser,
-  dropped: DroppedRow[],
-): SavedGameData {
+function expectedSavedData(userSub: string, user: RawUser, dropped: RowIssue[]): SavedGameData {
   const at = (playlist: unknown, index: unknown) => JSON.stringify([playlist, index]);
   const drops = new Set(
     dropped
