@@ -156,26 +156,26 @@ class Transformer {
       .filter((s): s is { doc: (typeof s)["doc"]; createdAt: Date } => s.createdAt !== null)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
 
+    // Without a tracklist the main games are still checked, so one run reports every fatal issue.
     if (snapshots.length === 0) {
       this.fatal("no_main_tracklist", { collection: "allTracks" });
-      return;
+    } else {
+      this.rows.playlists.push({
+        key: MAIN_PLAYLIST_KEY,
+        source: "main",
+        spotifyPlaylistId: null,
+        spotifySnapshotId: null,
+        createdAt: snapshots[0].createdAt,
+      });
+
+      for (const { doc, createdAt } of snapshots) {
+        this.addListTracks(doc.data.tracklist ?? [], `main:${doc.id}`, createdAt.getTime());
+        this.addReset(MAIN_PLAYLIST_KEY, createdAt, null);
+      }
+
+      const latest = snapshots[snapshots.length - 1].doc.data.tracklist ?? [];
+      this.addPlaylistTracks(MAIN_PLAYLIST_KEY, latest);
     }
-
-    this.rows.playlists.push({
-      key: MAIN_PLAYLIST_KEY,
-      source: "main",
-      spotifyPlaylistId: null,
-      spotifySnapshotId: null,
-      createdAt: snapshots[0].createdAt,
-    });
-
-    for (const { doc, createdAt } of snapshots) {
-      this.addListTracks(doc.data.tracklist ?? [], `main:${doc.id}`, createdAt.getTime());
-      this.addReset(MAIN_PLAYLIST_KEY, createdAt, null);
-    }
-
-    const latest = snapshots[snapshots.length - 1].doc.data.tracklist ?? [];
-    this.addPlaylistTracks(MAIN_PLAYLIST_KEY, latest);
 
     // Snapshots are sorted, so each date keeps its latest reset.
     const latestResetOn = new Map(

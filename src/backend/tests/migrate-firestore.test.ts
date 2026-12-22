@@ -255,6 +255,21 @@ describe("migrate-firestore transform", () => {
     expect(report.fatal).toEqual([]);
   });
 
+  it("reports the main games' own fatal issues when there is no main tracklist", () => {
+    const { report } = transform(
+      sourceOf({
+        allTracks: [],
+        gameTracks: [mainGame(game("a", 1, "2024-03-01", { trackPreview: null }))],
+      }),
+      NOW,
+    );
+
+    expect(report.fatal).toEqual([
+      { kind: "no_main_tracklist", ref: { collection: "allTracks" } },
+      { kind: "missing_game_preview", ref: { playlist: "main", gameNumber: 1 } },
+    ]);
+  });
+
   it("rejects a malformed Eastern timestamp", () => {
     expect(parseEasternTimestamp("2024-03-09T12:00:00Z")).toBeNull();
   });
