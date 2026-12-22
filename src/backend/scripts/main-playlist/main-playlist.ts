@@ -5,9 +5,7 @@ import { buildRepos, type DbExecutor, type Repos } from "@/db/registry";
 import { playlistResets, playlists, playlistTracks, tracks } from "@/db/schema";
 import { spotifyTrackInputs } from "@/transformers/spotify.transformers";
 import type { SpotifyPlaylistObject } from "@/types";
-
-/** A refusal the operator can act on; the caller prints the message and exits 1. */
-export class OperatorError extends Error {}
+import { OperatorError } from "../lib/cli";
 
 export type FetchPlaylist = (spotifyPlaylistId: string) => Promise<SpotifyPlaylistObject>;
 

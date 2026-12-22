@@ -1,11 +1,11 @@
 import { parseArgs } from "node:util";
 import { CacheKeys } from "@/utils/redis.utils";
-import { type DirectDatabase, openDirectDatabase, UsageError } from "../lib/direct-db";
+import { runCommand, UsageError } from "../lib/cli";
+import { type DirectDatabase, openDirectDatabase } from "../lib/direct-db";
 import {
   type FetchPlaylist,
   loadMainPlaylist,
   type LoadSummary,
-  OperatorError,
   resetMainPlaylist,
 } from "./main-playlist";
 
@@ -66,25 +66,6 @@ export function formatLoadSummary(spotifyPlaylistId: string, summary: LoadSummar
   ].join("\n");
 }
 
-async function run(usage: string, command: () => Promise<void>): Promise<number> {
-  try {
-    await command();
-    return 0;
-  } catch (error) {
-    if (error instanceof UsageError) {
-      console.error(`${error.message}\n${usage}`);
-      return 2;
-    }
-    if (error instanceof OperatorError) {
-      console.error(error.message);
-      return 1;
-    }
-    // Message only: an error object from pg or axios can carry the connection string or headers.
-    console.error(`Failed: ${error instanceof Error ? error.message : "unknown error"}`);
-    return 1;
-  }
-}
-
 async function withDatabase(
   confirm: string | undefined,
   fn: (database: DirectDatabase) => Promise<void>,
@@ -102,7 +83,7 @@ export function runLoad(
   argv: string[],
   fetchPlaylist: FetchPlaylist = fetchFromSpotify,
 ): Promise<number> {
-  return run(LOAD_USAGE, async () => {
+  return runCommand(LOAD_USAGE, async () => {
     const { confirm, positionals } = parse(argv, 1);
     const [spotifyPlaylistId] = positionals;
     if (!SPOTIFY_PLAYLIST_ID.test(spotifyPlaylistId)) {
@@ -116,7 +97,7 @@ export function runLoad(
 }
 
 export function runReset(argv: string[]): Promise<number> {
-  return run(RESET_USAGE, async () => {
+  return runCommand(RESET_USAGE, async () => {
     const { confirm } = parse(argv, 0);
     await withDatabase(confirm, async ({ db }) => {
       const { playlistId, resetAt } = await resetMainPlaylist(db);

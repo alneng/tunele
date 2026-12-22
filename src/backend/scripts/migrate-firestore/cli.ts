@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
-import { UsageError, type DirectDatabase } from "../lib/direct-db";
+import { runCommand, UsageError } from "../lib/cli";
+import type { DirectDatabase } from "../lib/direct-db";
 import { load, type LoadSummary } from "./load";
 import { formatLoadSummary, formatReport, formatValidation } from "./report";
 import { transform } from "./transform";
@@ -33,7 +34,11 @@ class ValidationFailed extends Error {
 }
 
 /** Runs the command and returns its exit code: 0 success, 1 failure, 2 bad invocation. */
-export async function run(argv: string[], deps: CliDeps): Promise<number> {
+export function run(argv: string[], deps: CliDeps): Promise<number> {
+  return runCommand(USAGE, () => backfill(argv, deps), deps.error);
+}
+
+async function backfill(argv: string[], deps: CliDeps): Promise<number> {
   let values;
   try {
     ({ values } = parseArgs({
@@ -46,19 +51,14 @@ export async function run(argv: string[], deps: CliDeps): Promise<number> {
       },
     }));
   } catch (error) {
-    deps.error(`${(error as Error).message}\n${USAGE}`);
-    return 2;
+    throw new UsageError((error as Error).message);
   }
   const dryRun = values["dry-run"] === true;
   const verbose = values.verbose === true;
 
-  if (!values.archive) {
-    deps.error(`--archive <file> is required.\n${USAGE}`);
-    return 2;
-  }
+  if (!values.archive) throw new UsageError("--archive <file> is required.");
   if (!dryRun && !values.confirm) {
-    deps.error(`--confirm <database host> is required to load.\n${USAGE}`);
-    return 2;
+    throw new UsageError("--confirm <database host> is required to load.");
   }
 
   // Check the path before reading Firestore, so a bad path fails without touching the source.
@@ -66,13 +66,7 @@ export async function run(argv: string[], deps: CliDeps): Promise<number> {
 
   let database: DirectDatabase | null = null;
   if (!dryRun) {
-    try {
-      database = deps.openDatabase(values.confirm!);
-    } catch (error) {
-      if (!(error instanceof UsageError)) throw error;
-      deps.error(`${error.message}\n${USAGE}`);
-      return 2;
-    }
+    database = deps.openDatabase(values.confirm!);
     deps.log(`Target: ${database.host}/${database.database}`);
   }
 

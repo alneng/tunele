@@ -2,9 +2,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { buildRepos, type DbExecutor, type Repos } from "@/db/registry";
 import * as schema from "@/db/schema";
-
-/** A mistake in how the script was invoked; the caller prints the message and exits 2. */
-export class UsageError extends Error {}
+import { UsageError } from "./cli";
 
 export type DatabaseTarget = { host: string; database: string };
 

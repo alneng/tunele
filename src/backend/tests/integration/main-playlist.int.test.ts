@@ -1,12 +1,9 @@
 import { asc, eq, inArray } from "drizzle-orm";
 import pg from "pg";
+import { OperatorError } from "../../scripts/lib/cli";
 import { databaseTarget } from "../../scripts/lib/direct-db";
 import { runLoad, runReset } from "../../scripts/main-playlist/cli";
-import {
-  loadMainPlaylist,
-  OperatorError,
-  resetMainPlaylist,
-} from "../../scripts/main-playlist/main-playlist";
+import { loadMainPlaylist, resetMainPlaylist } from "../../scripts/main-playlist/main-playlist";
 import { eligiblePositionsQuery, PlaylistsRepo } from "@/db/repos/playlists.repo";
 import { gamePlays, games, playlistResets, playlists, playlistTracks, tracks } from "@/db/schema";
 import type { PlaylistTrackObject, SpotifyPlaylistObject } from "@/types";

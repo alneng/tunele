@@ -1,7 +1,9 @@
-import { UsageError, type DirectDatabase } from "../scripts/lib/direct-db";
+import { UsageError } from "../scripts/lib/cli";
+import type { DirectDatabase } from "../scripts/lib/direct-db";
 import { run, type CliDeps } from "../scripts/migrate-firestore/cli";
 import type { FirestoreExport } from "../scripts/migrate-firestore/types";
-import { NOW, sourceOf } from "@test/fixtures/migrate-firestore.fixtures";
+import { backfillSource, NOW, sourceOf } from "@test/fixtures/migrate-firestore.fixtures";
+import { failedSessionsInsert, QUERY_ERROR_SECRETS } from "@test/fixtures/query-error.fixtures";
 
 function fakeDatabase() {
   return {
@@ -28,7 +30,7 @@ function deps(source: FirestoreExport = sourceOf({})) {
   return { cliDeps, database, errors };
 }
 
-describe("migrate-firestore CLI arguments", () => {
+describe("migrate-firestore CLI", () => {
   it.each([
     { case: "an unknown option", argv: ["--archive", "x", "--confirm", "h", "--force"] },
     { case: "a load without --archive", argv: ["--confirm", "h"] },
@@ -73,6 +75,44 @@ describe("migrate-firestore CLI arguments", () => {
     expect(cliDeps.log).toHaveBeenCalledWith("Target: db.test/test");
     expect(cliDeps.log).toHaveBeenCalledWith(expect.stringContaining("no_main_tracklist"));
     expect(database.db.transaction).not.toHaveBeenCalled();
+    expect(database.close).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    {
+      case: "a failed query",
+      error: failedSessionsInsert(),
+      shown: "Failed: DrizzleQueryError (code 23505, table sessions, constraint sessions_pkey)",
+      hidden: QUERY_ERROR_SECRETS,
+    },
+    {
+      case: "an error the scripts raise on purpose",
+      error: new Error("Unresolved game: main#999"),
+      shown: "Failed: Unresolved game: main#999",
+      hidden: [],
+    },
+    {
+      case: "an error wrapping another",
+      error: new Error("wrapper quoting player@example.com", { cause: new Error("inner") }),
+      shown: "Failed: Error",
+      hidden: ["player@example.com", "inner"],
+    },
+    {
+      case: "a library error",
+      error: new SyntaxError('"player@example.com" is not valid JSON'),
+      shown: "Failed: SyntaxError",
+      hidden: ["player@example.com"],
+    },
+  ])("exits 1 on $case during the load, printing only what is safe", async (c) => {
+    const { cliDeps, database, errors } = deps(backfillSource());
+    database.db.transaction.mockRejectedValue(c.error);
+
+    expect(await run(["--archive", "x", "--confirm", "db.test"], cliDeps)).toBe(1);
+
+    const printed = errors.join("\n");
+    expect(printed).toContain(c.shown);
+    for (const secret of c.hidden) expect(printed).not.toContain(secret);
+    expect(printed).not.toMatch(/\n\s+at /);
     expect(database.close).toHaveBeenCalledTimes(1);
   });
 });

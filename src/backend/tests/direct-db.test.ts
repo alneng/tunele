@@ -1,4 +1,5 @@
-import { databaseTarget, openDirectDatabase, UsageError } from "../scripts/lib/direct-db";
+import { UsageError } from "../scripts/lib/cli";
+import { databaseTarget, openDirectDatabase } from "../scripts/lib/direct-db";
 
 const URL_WITH_SECRET = "postgresql://app:s3cret-pass@ep-test-123.us-east-2.aws.neon.tech/neondb";
 
