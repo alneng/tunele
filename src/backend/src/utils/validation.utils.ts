@@ -57,11 +57,12 @@ const storedText = (max: number) =>
     .max(max)
     .refine((text) => !text.includes("\u0000"), "Must not contain NUL characters");
 
-// Spotify sets no documented length limits; these sit far above real titles and artist lists.
+// Guesses are built from served tracks, whose titles and artist lists are stored as Spotify sends
+// them, so these sit far above real data: rejecting one guess blocks every later sync.
 const formattedTrackSchema = z.object({
-  formattedString: storedText(1000),
+  formattedString: storedText(2000),
   song: storedText(500),
-  artists: z.array(storedText(200)).max(20),
+  artists: z.array(storedText(500)).max(50),
 });
 
 const trackGuessSchema = z.object({
@@ -73,7 +74,7 @@ const trackGuessSchema = z.object({
 
 const MAX_GUESSES = 6;
 // Bounds what one stored play costs; real guess lists serialize to well under 2 KB.
-const MAX_GUESS_LIST_CHARS = 16_384;
+const MAX_GUESS_LIST_CHARS = 32_768;
 
 const gameResultSchema = z.object({
   // game_number is a Postgres integer; a larger ID would make the lookup error, not match nothing.

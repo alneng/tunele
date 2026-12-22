@@ -250,13 +250,15 @@ describe("GamesRepo", () => {
         { playlistId: otherPlaylist.id, trackId: track.id },
         { gameNumber: 3 },
       );
+      // Requested for the first playlist only, so matching playlists and numbers separately
+      // instead of as pairs would wrongly return it.
+      await makeGame({ playlistId: otherPlaylist.id, trackId: track.id }, { gameNumber: 1 });
 
       const found = await repo.idsByNumber([
         { playlistId, gameNumber: 1 },
         { playlistId, gameNumber: 3 },
         { playlistId, gameNumber: 5 },
         { playlistId, gameNumber: 9 },
-        { playlistId: otherPlaylist.id, gameNumber: 1 },
         { playlistId: otherPlaylist.id, gameNumber: 3 },
       ]);
 

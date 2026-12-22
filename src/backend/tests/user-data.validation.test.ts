@@ -56,9 +56,9 @@ describe("validateBody(savedGameDataSchema)", () => {
       case: "long but plausible strings",
       edit: (b) => {
         const answer = {
-          formattedString: "x".repeat(1000),
+          formattedString: "x".repeat(2000),
           song: "x".repeat(500),
-          artists: Array(20).fill("x".repeat(200)),
+          artists: Array(50).fill("x".repeat(500)),
         };
         b.main[0].guessList = [{ ...correct, answer }];
         return b;
@@ -155,7 +155,7 @@ describe("validateBody(savedGameDataSchema)", () => {
       edit: (b) => (
         (b.main[1].guessList[1] = {
           ...correct,
-          answer: { ...correct.answer, formattedString: "x".repeat(1001) },
+          answer: { ...correct.answer, formattedString: "x".repeat(2001) },
         }),
         b
       ),
@@ -166,7 +166,7 @@ describe("validateBody(savedGameDataSchema)", () => {
       edit: (b) => (
         (b.main[1].guessList[1] = {
           ...correct,
-          answer: { ...correct.answer, artists: Array(21).fill("A") },
+          answer: { ...correct.answer, artists: Array(51).fill("A") },
         }),
         b
       ),
@@ -184,9 +184,9 @@ describe("validateBody(savedGameDataSchema)", () => {
       path: "main[0].guessList",
       edit: (b) => {
         const answer = {
-          formattedString: "x".repeat(1000),
+          formattedString: "x".repeat(2000),
           song: "x".repeat(500),
-          artists: Array(20).fill("x".repeat(200)),
+          artists: Array(50).fill("x".repeat(500)),
         };
         b.main[0].guessList = Array(6).fill({ ...skipped, answer });
         return b;
