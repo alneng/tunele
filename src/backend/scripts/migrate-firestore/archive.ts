@@ -30,11 +30,19 @@ const PERSONAL_DATA = "it holds personal data and encrypted tokens";
 function isInsideGitWorkTree(dir: string): boolean {
   try {
     // Exit 0 also covers a .git directory, which is no better a place for the archive.
-    execFileSync("git", ["-C", dir, "rev-parse", "--is-inside-work-tree"], { stdio: "ignore" });
+    execFileSync("git", ["-C", dir, "rev-parse", "--is-inside-work-tree"], {
+      stdio: ["ignore", "ignore", "pipe"],
+      encoding: "utf8",
+    });
     return true;
   } catch (error) {
-    if (typeof (error as { status?: unknown }).status === "number") return false;
-    throw error;
+    // git exits 128 for "not a git repository" and for other fatal errors alike, such as a work
+    // tree owned by another account; only the first means the directory is outside one.
+    const stderr = String((error as { stderr?: unknown }).stderr ?? "");
+    if (stderr.includes("not a git repository")) return false;
+    throw new UsageError(
+      `Could not tell whether ${dir} is inside a git work tree; choose another directory for the archive`,
+    );
   }
 }
 

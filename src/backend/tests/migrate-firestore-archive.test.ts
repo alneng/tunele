@@ -74,6 +74,19 @@ describe("migrate-firestore archive path check", () => {
     expect(error.message).toContain("inside a git work tree");
   });
 
+  it("refuses a directory when git can't tell whether it is inside a work tree", () => {
+    // git exits 128 here as it does for "not a git repository", so only its message tells them apart.
+    const odd = path.join(base, "odd");
+    fs.mkdirSync(odd);
+    fs.writeFileSync(path.join(odd, ".git"), "not a gitfile");
+
+    const error = refusal(() =>
+      resolveArchivePath(path.join(odd, "a.json"), path.join(base, "repo")),
+    );
+    expect(error).toBeInstanceOf(UsageError);
+    expect(error.message).toContain("Could not tell whether");
+  });
+
   it.each(["\\\\localhost\\C$\\Users\\a.json", "//fileserver/share/a.json"])(
     "refuses the network path %s",
     (file) => {
