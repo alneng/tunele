@@ -1,7 +1,8 @@
 import { Request, Response, NextFunction } from "express";
-import { ValidationChain, validationResult } from "express-validator";
+import { body, ValidationChain, validationResult } from "express-validator";
 import { DateTime } from "luxon";
 import { z } from "zod";
+import type { SavedGameData } from "@/types/game.types";
 
 export const validateInputs = (req: Request, res: Response, next: NextFunction) => {
   const errors = validationResult(req);
@@ -40,16 +41,27 @@ export function isValidTimezoneString(tz: string) {
   };
 }
 
+/** A stats score, converted to a number. Arrays are rejected: isInt would check each element. */
+export function isValidScore() {
+  return body("score").not().isArray().isInt({ min: 0, max: 6 }).toInt();
+}
+
 export function isValidUserId(validationObject: ValidationChain) {
   return validationObject.isString().notEmpty().isLength({ min: 21, max: 21 });
 }
 
-// Spotify sets no documented length limits; these sit far above real titles and artist lists
-// while keeping one stored guess small.
+// jsonb rejects the NUL character, so a stored string holding one would fail the write with a 500.
+const storedText = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .refine((text) => !text.includes("\u0000"), "Must not contain NUL characters");
+
+// Spotify sets no documented length limits; these sit far above real titles and artist lists.
 const formattedTrackSchema = z.object({
-  formattedString: z.string().max(2000),
-  song: z.string().max(500),
-  artists: z.array(z.string().max(500)).max(50),
+  formattedString: storedText(1000),
+  song: storedText(500),
+  artists: z.array(storedText(200)).max(20),
 });
 
 const trackGuessSchema = z.object({
@@ -60,6 +72,8 @@ const trackGuessSchema = z.object({
 });
 
 const MAX_GUESSES = 6;
+// Bounds what one stored play costs; real guess lists serialize to well under 2 KB.
+const MAX_GUESS_LIST_CHARS = 16_384;
 
 const gameResultSchema = z.object({
   // game_number is a Postgres integer; a larger ID would make the lookup error, not match nothing.
@@ -67,13 +81,19 @@ const gameResultSchema = z.object({
   score: z.int().min(0).max(MAX_GUESSES),
   hasStarted: z.boolean(),
   hasFinished: z.boolean(),
-  guessList: z.array(trackGuessSchema).max(MAX_GUESSES),
+  guessList: z
+    .array(trackGuessSchema)
+    .max(MAX_GUESSES)
+    .refine(
+      (guesses) => JSON.stringify(guesses).length <= MAX_GUESS_LIST_CHARS,
+      `Must serialize to at most ${MAX_GUESS_LIST_CHARS} characters`,
+    ),
 });
 
 export const savedGameDataSchema = z.object({
   main: z.array(gameResultSchema),
   custom: z.record(z.string().regex(/^[A-Za-z0-9]{22}$/), z.array(gameResultSchema)),
-});
+}) satisfies z.ZodType<SavedGameData>;
 
 function formatPath(path: PropertyKey[]): string {
   return path
