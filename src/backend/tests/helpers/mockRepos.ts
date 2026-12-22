@@ -2,11 +2,17 @@ import { buildRepos, type DbExecutor, type Repos } from "@/db/registry";
 
 export type MockRepos = { [K in keyof Repos]: jest.Mocked<Repos[K]> };
 
+// Repos are classes: their methods live on the prototype chain, not on the instance.
 function mockMethods<T extends object>(instance: T): jest.Mocked<T> {
-  const proto = Object.getPrototypeOf(instance);
   const mocked: Record<string, jest.Mock> = {};
-  for (const name of Object.getOwnPropertyNames(proto)) {
-    if (name !== "constructor" && typeof proto[name] === "function") mocked[name] = jest.fn();
+  let proto = Object.getPrototypeOf(instance);
+  if (proto === Object.prototype) throw new Error("mockRepos expects each repo to be a class");
+  for (; proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      if (name !== "constructor" && typeof proto[name] === "function" && !(name in mocked)) {
+        mocked[name] = jest.fn();
+      }
+    }
   }
   return mocked as unknown as jest.Mocked<T>;
 }
@@ -18,7 +24,7 @@ function mockMethods<T extends object>(instance: T): jest.Mocked<T> {
  * `jest.mock("@/db", () => jest.requireActual("@test/helpers/mockRepos").mockRepos())`.
  */
 export function mockRepos() {
-  // The executor is never used: building the registry only reads each repo's prototype.
+  // Repo constructors only store the executor, so a stub is enough to build the registry.
   const real = buildRepos({} as DbExecutor);
   const repos = Object.fromEntries(
     Object.entries(real).map(([name, repo]) => [name, mockMethods(repo as object)]),

@@ -1,9 +1,9 @@
 let counter = 0;
 
-/** A unique 22-character alphanumeric ID, the shape of Spotify track and playlist IDs. */
+/** A 22-character alphanumeric ID, the shape of Spotify track and playlist IDs, unique per run. */
 export function spotifyLikeId(prefix: string) {
   counter += 1;
-  return `${prefix}${counter}`.padEnd(22, "0");
+  return prefix + String(counter).padStart(22 - prefix.length, "0");
 }
 
 export function nextNumber() {

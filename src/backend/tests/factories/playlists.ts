@@ -1,6 +1,6 @@
 import { playlistResets, playlists, playlistTracks } from "@/db/schema";
 import { getTestDb } from "@test/helpers/pg";
-import { spotifyLikeId } from "@test/factories/ids";
+import { nextNumber, spotifyLikeId } from "@test/factories/ids";
 
 type NewPlaylist = typeof playlists.$inferInsert;
 type NewPlaylistReset = typeof playlistResets.$inferInsert;
@@ -28,7 +28,11 @@ export async function makePlaylistReset(
 ) {
   const [row] = await getTestDb()
     .insert(playlistResets)
-    .values({ playlistId, resetAt: new Date(), ...overrides })
+    .values({
+      playlistId,
+      resetAt: new Date(Date.UTC(2024, 0, 1) + nextNumber() * 1000),
+      ...overrides,
+    })
     .returning();
   return row;
 }
