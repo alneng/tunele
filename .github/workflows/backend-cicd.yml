@@ -18,9 +18,10 @@ on:
           - preview
           - production
 
-# Prevent concurrent deployments to the same environment
+# One run at a time per environment. A production dispatch from another branch gets its own
+# group: target rejects it, and it must not displace a queued preview run.
 concurrency:
-  group: backend-deploy-${{ github.ref == 'refs/heads/master' && 'prod' || 'preview' }}
+  group: backend-deploy-${{ github.ref == 'refs/heads/master' && 'prod' || inputs.environment }}
   cancel-in-progress: false
 
 env:
