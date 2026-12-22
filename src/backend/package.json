@@ -11,12 +11,15 @@
     "test:unit": "cross-env NODE_ENV=test jest --selectProjects unit --",
     "test:int": "cross-env NODE_ENV=test jest --runInBand --selectProjects integration --",
     "test:watch": "cross-env NODE_ENV=test jest --selectProjects unit --watch",
-    "lint": "eslint src drizzle.config.ts --ext ts --report-unused-disable-directives --max-warnings 0",
+    "lint": "eslint src scripts drizzle.config.ts --ext ts --report-unused-disable-directives --max-warnings 0",
     "build": "tsup src/index.ts",
     "preview": "docker compose -f ./docker/docker-compose.local.yml --env-file .env",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:check": "drizzle-kit check"
+    "db:check": "drizzle-kit check",
+    "backfill": "tsx scripts/migrate-firestore/index.ts",
+    "main-playlist:load": "tsx --env-file=.env scripts/main-playlist/load.ts",
+    "main-playlist:reset": "tsx scripts/main-playlist/reset.ts"
   },
   "dependencies": {
     "axios": "^1.20.0",
