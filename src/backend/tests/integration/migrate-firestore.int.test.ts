@@ -86,6 +86,27 @@ describe("migrate-firestore load and validate", () => {
     expect(validation).toEqual({ ok: true, failures: [], allowedExceptions: [] });
   });
 
+  it("fails the row count when the transform skips a document without recording a drop", async () => {
+    const source = backfillSource();
+    const { rows, report } = transform(source, NOW);
+    const result = {
+      rows: { ...rows, sessions: rows.sessions.slice(1) },
+      report: { ...report, counts: { ...report.counts, sessions: rows.sessions.length - 1 } },
+    };
+    await load(getTestDb(), result.rows);
+
+    const validation = await validate(getTestDb(), source, result);
+
+    expect(validation.failures).toEqual([
+      {
+        check: "rowCounts",
+        table: "sessions",
+        ref: { table: "sessions" },
+        problem: "expected 2, found 1",
+      },
+    ]);
+  });
+
   it("truncates, restarts identities and reproduces every table exactly on a second load", async () => {
     const source = backfillSource();
     await loadAndValidate(source);

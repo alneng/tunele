@@ -500,8 +500,9 @@ class Transformer {
     const playlistKeys = new Set(this.rows.playlists.map((p) => p.key));
 
     for (const doc of this.source.users) {
-      if (!userSubs.has(doc.id) || !doc.data.data) continue;
+      if (!doc.data.data) continue;
       const userSub = doc.id;
+      const userKept = userSubs.has(userSub);
       const { main = [], custom = {} } = doc.data.data;
       const groups: [PlaylistKey, typeof main][] = [
         [MAIN_PLAYLIST_KEY, main],
@@ -513,6 +514,10 @@ class Transformer {
         for (const result of results ?? []) {
           const key = gameKey(playlistKey, result.id);
           const ref = { userSub, playlist: playlistKey, gameNumber: result.id };
+          if (!userKept) {
+            this.drop("gamePlays", "user dropped", ref);
+            continue;
+          }
           if (!playlistKeys.has(playlistKey)) {
             this.drop("gamePlays", "unknown playlist", ref);
             continue;

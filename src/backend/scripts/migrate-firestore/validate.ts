@@ -117,11 +117,49 @@ function compareRows(
   return failures;
 }
 
-async function checkRowCounts(db: DbExecutor, result: TransformResult) {
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+
+/**
+ * Row counts derived from the source documents, not from the transform's rows, so a transform
+ * that skips a document without recording the drop fails this check.
+ */
+function expectedCounts(source: FirestoreExport, dropped: DroppedRow[]): Record<TableName, number> {
+  const custom = source.customPlaylists.map((doc) => doc.data);
+  const games = [
+    ...source.gameTracks.map((doc) => doc.data),
+    ...custom.flatMap((p) => p.gameTracks ?? []),
+  ];
+  const trackIds = new Set<unknown>([
+    ...[...source.allTracks.map((doc) => doc.data), ...custom].flatMap((list) =>
+      (list.tracklist ?? []).map((t) => t.spotifyUri),
+    ),
+    ...games.map((g) => spotifyIdFromUrl(g.externalUrl)),
+  ]);
+  const results = source.users.flatMap(({ data }) =>
+    [data.data?.main, ...Object.values(data.data?.custom ?? {})].map((r) => r?.length ?? 0),
+  );
+
+  const fromSource: Record<TableName, number> = {
+    users: source.users.length,
+    sessions: source.sessions.length,
+    tracks: trackIds.size,
+    playlists: 1 + custom.length,
+    playlistTracks:
+      latestMainTracklist(source).length + sum(custom.map((p) => p.tracklist?.length ?? 0)),
+    playlistResets: source.allTracks.length + sum(custom.map((p) => p.resetHistory?.length ?? 0)),
+    games: games.length,
+    gamePlays: sum(results),
+  };
+  for (const d of dropped) fromSource[d.table] -= 1;
+  return fromSource;
+}
+
+async function checkRowCounts(db: DbExecutor, source: FirestoreExport, result: TransformResult) {
   const failures: ValidationFailure[] = [];
+  const counts = expectedCounts(source, result.report.dropped);
   for (const [table, pgTable] of Object.entries(TABLES) as [TableName, PgTable][]) {
     const [{ n }] = await db.select({ n: count() }).from(pgTable);
-    const expected = result.report.counts[table];
+    const expected = counts[table];
     if (n !== expected) {
       failures.push({
         check: "rowCounts",
@@ -456,7 +494,7 @@ export async function validate(
   result: TransformResult,
 ): Promise<ValidationResult> {
   const failures = [
-    ...(await checkRowCounts(db, result)),
+    ...(await checkRowCounts(db, source, result)),
     ...(await checkContent(db, result)),
     ...(await checkUserApi(db, source, result)),
   ];

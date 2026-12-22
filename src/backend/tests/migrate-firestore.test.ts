@@ -68,6 +68,38 @@ describe("migrate-firestore transform", () => {
     expect(rows.gamePlays).toEqual([]);
   });
 
+  it("lists every result of a user dropped for a missing email as a dropped play", () => {
+    const { rows, report } = transform(
+      sourceOf({
+        users: [
+          user("sub-noemail", {
+            email: undefined,
+            data: { main: [result(1)], custom: { plKnown: [result(2)] } },
+          }),
+        ],
+        gameTracks: [mainGame(game("m1", 1, "2024-03-01", { createdAt: "2024-03-01 08:00:00" }))],
+        customPlaylists: [customPlaylist("plKnown", { gameTracks: [game("c2", 2, "2024-05-01")] })],
+      }),
+      NOW,
+    );
+
+    expect(rows.users).toEqual([]);
+    expect(rows.gamePlays).toEqual([]);
+    expect(report.dropped).toEqual([
+      { table: "users", reason: "missing email", ref: { googleSub: "sub-noemail" } },
+      {
+        table: "gamePlays",
+        reason: "user dropped",
+        ref: { userSub: "sub-noemail", playlist: "main", gameNumber: 1 },
+      },
+      {
+        table: "gamePlays",
+        reason: "user dropped",
+        ref: { userSub: "sub-noemail", playlist: "plKnown", gameNumber: 2 },
+      },
+    ]);
+  });
+
   it("keeps only unexpired sessions of known users and reports the drops without personal data", () => {
     const { rows, report } = transform(
       sourceOf({
