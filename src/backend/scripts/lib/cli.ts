@@ -20,7 +20,7 @@ function errorCode(error: unknown): string | undefined {
  * and pg's structural fields are printed. A plain `Error` with no cause is one the scripts raise
  * themselves with text written for the operator, so its message is kept.
  */
-export function describeFailure(error: unknown): string {
+function describeFailure(error: unknown): string {
   if (!(error instanceof Error)) return "unknown error";
   if (Object.getPrototypeOf(error) === Error.prototype && error.cause === undefined) {
     return error.message;

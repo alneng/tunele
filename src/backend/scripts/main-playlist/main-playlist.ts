@@ -17,7 +17,7 @@ export type LoadSummary = {
   resetAt: Date;
 };
 
-export type ResetSummary = { playlistId: number; resetAt: Date };
+type ResetSummary = { playlistId: number; resetAt: Date };
 
 async function findOrCreateMainPlaylist(tx: DbExecutor, repos: Repos): Promise<number> {
   const existing = await repos.playlists.getMainPlaylistId();

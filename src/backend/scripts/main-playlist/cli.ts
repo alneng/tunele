@@ -58,7 +58,7 @@ async function fetchFromSpotify(spotifyPlaylistId: string) {
   }
 }
 
-export function formatLoadSummary(spotifyPlaylistId: string, summary: LoadSummary): string {
+function formatLoadSummary(spotifyPlaylistId: string, summary: LoadSummary): string {
   return [
     `Loaded Spotify playlist ${spotifyPlaylistId} into the main playlist (id ${summary.playlistId})`,
     `  Tracks: ${summary.tracks}`,

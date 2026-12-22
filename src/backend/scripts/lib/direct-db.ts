@@ -1,10 +1,10 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
-import { buildRepos, type DbExecutor, type Repos } from "@/db/registry";
+import type { DbExecutor } from "@/db/registry";
 import * as schema from "@/db/schema";
 import { UsageError } from "./cli";
 
-export type DatabaseTarget = { host: string; database: string };
+type DatabaseTarget = { host: string; database: string };
 
 // pg copies every query parameter over the URL's own parts, so `?host=` or `?port=` would connect
 // somewhere --confirm never saw. These only tune TLS and the session; Neon's URLs use the first two.
@@ -56,7 +56,6 @@ export function databaseTarget(url: string): DatabaseTarget {
 
 export type DirectDatabase = DatabaseTarget & {
   db: DbExecutor;
-  repos: Repos;
   close: () => Promise<void>;
 };
 
@@ -81,5 +80,5 @@ export function openDirectDatabase(confirmHost: string | undefined): DirectDatab
   // A dropped idle connection would otherwise crash the script with an unhandled "error" event.
   pool.on("error", () => {});
   const db = drizzle(pool, { schema });
-  return { ...target, db, repos: buildRepos(db), close: () => pool.end() };
+  return { ...target, db, close: () => pool.end() };
 }

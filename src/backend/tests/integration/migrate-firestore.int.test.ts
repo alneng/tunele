@@ -1,5 +1,4 @@
 import { sql } from "drizzle-orm";
-import { buildRepos } from "@/db/registry";
 import type { CliDeps } from "../../scripts/migrate-firestore/cli";
 import { run } from "../../scripts/migrate-firestore/cli";
 import { load } from "../../scripts/migrate-firestore/load";
@@ -188,7 +187,6 @@ describe("migrate-firestore CLI", () => {
         host: "db.test",
         database: "test",
         db: getTestDb(),
-        repos: buildRepos(getTestDb()),
         close,
       }),
       readFirestore: async () => source,

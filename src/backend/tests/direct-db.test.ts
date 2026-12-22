@@ -64,7 +64,6 @@ describe("openDirectDatabase", () => {
       host: "ep-test-123.us-east-2.aws.neon.tech",
       database: "neondb",
     });
-    expect(Object.keys(direct.repos)).toContain("playlists");
     await direct.close();
   });
 });

@@ -7,7 +7,7 @@ import { transform } from "./transform";
 import type { FirestoreExport } from "./types";
 import { validate, type ValidationResult } from "./validate";
 
-export const USAGE = [
+const USAGE = [
   "Usage, from src/backend:",
   "  FIREBASE_SERVICE_ACCOUNT_KEY=<key JSON> yarn backfill --dry-run --archive <new file outside any git checkout> [--verbose]",
   "  FIREBASE_SERVICE_ACCOUNT_KEY=<key JSON> DATABASE_DIRECT_URL=<url> yarn backfill --archive <new file outside any git checkout> --confirm <database host> [--verbose]",

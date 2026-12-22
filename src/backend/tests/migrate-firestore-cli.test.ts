@@ -11,7 +11,6 @@ function fakeDatabase() {
     host: "db.test",
     database: "test",
     db: { transaction: jest.fn() },
-    repos: {},
     close: jest.fn().mockResolvedValue(undefined),
   };
 }
