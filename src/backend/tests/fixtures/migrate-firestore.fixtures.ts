@@ -1,3 +1,4 @@
+import type { GameResult } from "@/types/game.types";
 import type {
   FirestoreExport,
   RawCustomPlaylist,
@@ -134,4 +135,106 @@ export function sourceOf(collections: Partial<FirestoreExport>): FirestoreExport
     customPlaylists: [],
     ...collections,
   };
+}
+
+export function gameResult(id: number, overrides: Partial<GameResult> = {}): GameResult {
+  return {
+    id,
+    score: 2,
+    hasStarted: true,
+    hasFinished: true,
+    guessList: [
+      {
+        answer: {
+          song: "Wrong Song",
+          artists: ["Someone"],
+          formattedString: "Wrong Song - Someone",
+        },
+        isCorrect: false,
+        isSkipped: false,
+        isArtist: true,
+      },
+      {
+        answer: { song: "", artists: [], formattedString: "" },
+        isCorrect: false,
+        isSkipped: true,
+        isArtist: false,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+export const LIVE_SESSION = "00000000-0000-4000-8000-0000000000a1";
+export const LIVE_SESSION_V6 = "00000000-0000-4000-8000-0000000000a2";
+export const EXPIRED_SESSION = "00000000-0000-4000-8000-0000000000b1";
+
+/**
+ * A small export shaped like production: two main snapshots, custom playlists with resets and a
+ * repeated track, games before and after resets, an episode game, and users with main, custom,
+ * duplicate and unmatched results. Tracks played since the latest reset are marked playedBefore.
+ */
+export function backfillSource(): FirestoreExport {
+  return sourceOf({
+    allTracks: [
+      mainSnapshot("2024-06-01 10:00:00", [
+        entry("m1"),
+        entry("m2", { playedBefore: true }),
+        entry("m3"),
+        entry("np", { trackPreview: null, nullPreview: true }),
+      ]),
+      mainSnapshot("2024-01-01 00:00:00", [entry("old1"), entry("m1")], {
+        resetHistory: [{ resetAt: "2024-01-01" }],
+      }),
+    ],
+    gameTracks: [
+      mainGame(game("m1", 1, "2024-03-01", { createdAt: "2024-03-01 00:00:05" })),
+      mainGame(game("m2", 2, "2024-06-02", { createdAt: "2024-06-02 00:00:03" })),
+      mainGame(
+        game("ep", 3, "2024-06-03", {
+          createdAt: "2024-06-03 00:00:04",
+          externalUrl: episodeUrl(sid("ep")),
+          stats: { "1": 4, "6": 2 },
+        }),
+      ),
+    ],
+    customPlaylists: [
+      customPlaylist("plGames", {
+        updatedAt: "2024-05-02 08:00:00",
+        tracklist: [entry("c1"), entry("c2", { playedBefore: true }), entry("c3")],
+        resetHistory: [
+          { resetAt: "2024-05-02", spotifySnapshotId: "snap-2" },
+          { resetAt: "2024-02-01" },
+        ],
+        gameTracks: [game("c1", 1, "2024-05-01"), game("c2", 2, "2024-05-02")],
+      }),
+      customPlaylist("plDup", {
+        spotifySnapshotId: undefined,
+        tracklist: [entry("x", { playedBefore: true }), entry("y"), entry("x")],
+        gameTracks: [game("x", 1, "2024-07-01")],
+      }),
+    ],
+    users: [
+      user("sub-a", {
+        data: {
+          main: [gameResult(2), gameResult(1), gameResult(1, { score: 6, hasFinished: false })],
+          custom: { plGames: [gameResult(2, { score: 0 }), gameResult(1)], plDup: [] },
+        },
+      }),
+      user("sub-b", {
+        data: { main: [gameResult(99)], custom: { plGone: [gameResult(1)] } },
+      }),
+      user("sub-c", { data: undefined, lastLoginAt: undefined }),
+    ],
+    sessions: [
+      session(LIVE_SESSION),
+      session(LIVE_SESSION_V6, { metadata: { ipAddress: "2001:DB8:0:0::7" } }),
+      session(EXPIRED_SESSION, {
+        userId: "sub-b",
+        email: "sub-b@example.com",
+        googleRefreshToken: "encrypted-refresh-token-b",
+        expiresAt: "2026-12-01T00:00:00.000Z",
+      }),
+    ],
+  });
 }
