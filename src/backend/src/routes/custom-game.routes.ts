@@ -25,7 +25,7 @@ router.post(
   "/:playlistId/stats",
   isValidPlaylistId(param("playlistId")),
   isValidTimezoneString("timeZone"),
-  body("score").isInt({ min: 0, max: 6 }),
+  body("score").isInt({ min: 0, max: 6 }).toInt(),
   validateInputs,
   CustomGameController.postStats,
 );
