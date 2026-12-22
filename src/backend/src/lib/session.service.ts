@@ -1,21 +1,25 @@
+import { isIP } from "node:net";
 import { RedisService } from "@/lib/redis.service";
-import db from "@/lib/firebase";
-import {
-  SessionData,
-  FirestoreSessionData,
-  UserIdentity,
-  RequestMetadata,
-} from "@/types/session.types";
+import { repos } from "@/db";
+import type { Session } from "@/db/repos/sessions.repo";
+import { SessionData, UserIdentity, RequestMetadata } from "@/types/session.types";
 import { encrypt, decrypt, generateUUID } from "@/utils/crypto.utils";
 import Logger from "@/lib/logger";
 import { AccessDeniedException } from "@/utils/errors.utils";
 import { CacheKeys } from "@/utils/redis.utils";
 import config from "@/config";
 
+// The column is inet, which rejects anything but a bare address (Node accepts IPv6 zone IDs; Postgres
+// doesn't). req.ip comes from a forwarded header the client can set, so an unstorable value is
+// dropped rather than failing the login.
+function storableIp(ip: string | undefined): string | null {
+  return ip && isIP(ip) && !ip.includes("%") ? ip : null;
+}
+
 /**
  * SessionService manages user sessions with two-tier storage:
  * - Redis for fast lookups (ephemeral, wiped on redeployment)
- * - Firestore as source of truth (persistent)
+ * - Postgres as source of truth (persistent)
  */
 export class SessionService {
   /**
@@ -51,8 +55,8 @@ export class SessionService {
       ...(metadata && { metadata }),
     };
 
-    // Store in Firestore first (source of truth)
-    await this.storeSessionInFirestore(sessionData);
+    // Store in the database first (source of truth)
+    await this.storeSessionInDb(sessionData);
 
     // Then cache in Redis for fast lookups
     await this.cacheSessionInRedis(sessionData);
@@ -73,8 +77,8 @@ export class SessionService {
   /**
    * Get a session by ID
    * - Checks Redis first for fast lookup
-   * - Falls back to Firestore if not in Redis
-   * - Re-caches in Redis if found in Firestore
+   * - Falls back to the database if not in Redis
+   * - Re-caches in Redis if found in the database
    *
    * @param sessionId the session ID
    * @returns session data or null if not found/expired
@@ -86,23 +90,22 @@ export class SessionService {
       return cachedSession;
     }
 
-    // Fall back to Firestore
-    const firestoreSession = await this.getSessionFromFirestore(sessionId);
+    const dbSession = await this.getSessionFromDb(sessionId);
 
-    if (firestoreSession) {
-      // Check if expired
-      if (new Date(firestoreSession.expiresAt) < new Date()) {
+    if (dbSession) {
+      // Expired rows linger until the next login sweeps them.
+      if (dbSession.expiresAt < new Date()) {
         return null;
       }
 
       // Re-cache in Redis for future requests
-      await this.cacheSessionInRedis(firestoreSession);
+      await this.cacheSessionInRedis(dbSession);
 
-      Logger.info("Session recovered from Firestore and cached in Redis", {
+      Logger.info("Session recovered from database and cached in Redis", {
         sessionId,
       });
 
-      return firestoreSession;
+      return dbSession;
     }
 
     return null;
@@ -116,12 +119,9 @@ export class SessionService {
   static async updateLastAccessed(session: SessionData): Promise<void> {
     session.lastAccessed = new Date();
 
-    // Update both Redis and Firestore
     await Promise.all([
       this.cacheSessionInRedis(session),
-      this.updateSessionInFirestore(session.sessionId, {
-        lastAccessed: session.lastAccessed.toISOString(),
-      }),
+      repos.sessions.touch(session.sessionId, session.lastAccessed),
     ]);
   }
 
@@ -131,10 +131,7 @@ export class SessionService {
    * @param sessionId the session ID
    */
   static async deleteSession(sessionId: string): Promise<void> {
-    await Promise.all([
-      this.deleteSessionFromRedis(sessionId),
-      this.deleteSessionFromFirestore(sessionId),
-    ]);
+    await Promise.all([this.deleteSessionFromRedis(sessionId), repos.sessions.delete(sessionId)]);
 
     Logger.info("Session deleted", { sessionId });
   }
@@ -202,62 +199,36 @@ export class SessionService {
     await RedisService.delete(key);
   }
 
-  /**
-   * Store session in Firestore
-   */
-  private static async storeSessionInFirestore(session: SessionData): Promise<void> {
-    const firestoreData: FirestoreSessionData = {
+  private static async storeSessionInDb(session: SessionData): Promise<void> {
+    await repos.sessions.create({
       sessionId: session.sessionId,
-      userId: session.userId,
+      userSub: session.userId,
       email: session.email,
       name: session.name,
       googleRefreshToken: session.googleRefreshToken,
-      createdAt: session.createdAt.toISOString(),
-      expiresAt: session.expiresAt.toISOString(),
-      lastAccessed: session.lastAccessed.toISOString(),
-      ...(session.metadata && { metadata: session.metadata }),
-    };
-
-    await db.createDocument("sessions", session.sessionId, firestoreData);
+      ipAddress: storableIp(session.metadata?.ipAddress),
+      createdAt: session.createdAt,
+      expiresAt: session.expiresAt,
+      lastAccessed: session.lastAccessed,
+    });
   }
 
-  /**
-   * Get session from Firestore
-   */
-  private static async getSessionFromFirestore(sessionId: string): Promise<SessionData | null> {
-    const data = await db.getDocument<FirestoreSessionData>("sessions", sessionId);
+  private static async getSessionFromDb(sessionId: string): Promise<SessionData | null> {
+    const row = await repos.sessions.getById(sessionId);
+    return row ? this.toSessionData(row) : null;
+  }
 
-    if (!data) {
-      return null;
-    }
-
+  private static toSessionData(row: Session): SessionData {
     return {
-      sessionId: data.sessionId,
-      userId: data.userId,
-      email: data.email,
-      name: data.name,
-      googleRefreshToken: data.googleRefreshToken,
-      createdAt: new Date(data.createdAt),
-      expiresAt: new Date(data.expiresAt),
-      lastAccessed: new Date(data.lastAccessed),
-      ...(data.metadata && { metadata: data.metadata }),
+      sessionId: row.sessionId,
+      userId: row.userSub,
+      email: row.email,
+      name: row.name,
+      googleRefreshToken: row.googleRefreshToken,
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+      lastAccessed: row.lastAccessed,
+      ...(row.ipAddress !== null && { metadata: { ipAddress: row.ipAddress } }),
     };
-  }
-
-  /**
-   * Update session in Firestore
-   */
-  private static async updateSessionInFirestore(
-    sessionId: string,
-    updates: Partial<FirestoreSessionData>,
-  ): Promise<void> {
-    await db.updateDocument("sessions", sessionId, updates);
-  }
-
-  /**
-   * Delete session from Firestore
-   */
-  private static async deleteSessionFromFirestore(sessionId: string): Promise<void> {
-    await db.deleteDocument("sessions", sessionId);
   }
 }

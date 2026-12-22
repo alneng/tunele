@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gte, max, notExists, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, max, notExists, sql } from "drizzle-orm";
 import { chunks, excluded } from "@/db/batch";
 import type { DbExecutor } from "@/db/registry";
 import { games, playlistResets, playlists, playlistTracks, tracks } from "@/db/schema";
@@ -108,6 +108,20 @@ export class PlaylistsRepo {
       .from(playlists)
       .where(eq(playlists.spotifyPlaylistId, spotifyPlaylistId));
     return row ?? null;
+  }
+
+  /** Maps each Spotify playlist ID that is stored to its playlist ID; unknown IDs are omitted. */
+  async idsBySpotifyId(spotifyPlaylistIds: string[]): Promise<Map<string, number>> {
+    const found = new Map<string, number>();
+    for (const [, chunk] of chunks(spotifyPlaylistIds)) {
+      const rows = await this.db
+        .select({ id: playlists.id, spotifyPlaylistId: playlists.spotifyPlaylistId })
+        .from(playlists)
+        .where(inArray(playlists.spotifyPlaylistId, chunk));
+      // playlists_source_check guarantees a Spotify playlist has an ID.
+      for (const row of rows) found.set(row.spotifyPlaylistId!, row.id);
+    }
+    return found;
   }
 
   /** Creates the playlist, or updates its snapshot when a concurrent request created it first. */

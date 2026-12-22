@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import { SessionService } from "@/lib/session.service";
 import Logger from "@/lib/logger";
 import { verifySession } from "@/utils/auth.utils";
+import { describeError } from "@/utils/errors.utils";
 
 /**
  * Middleware to require authentication via session
@@ -20,7 +21,7 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
 
     // Update last accessed time (async, don't await to avoid blocking)
     SessionService.updateLastAccessed(session).catch((error) => {
-      Logger.error("Failed to update session last accessed", { error });
+      Logger.error("Failed to update session last accessed", { error: describeError(error) });
     });
 
     next();

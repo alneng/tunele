@@ -1,167 +1,83 @@
+import { repos } from "@/db";
 import { HttpException } from "@/utils/errors.utils";
-import db from "@/lib/firebase";
-import { tracksTransformer, gameTrackTransformer } from "@/transformers/track.transformers";
-import {
-  FirebaseGameTrack,
-  FirebaseMainPlaylist,
-  FirebaseTrack,
-  GameTrack,
-  MainGameSnapshot,
-  Track,
-} from "@/types";
-import { resetAllMainGameTracks } from "@/utils/main-game.utils";
+import { gameTrackTransformer, gameWithTrackTransformer } from "@/transformers/track.transformers";
+import { GameTrack, Track } from "@/types";
+import { chooseNewGameTrack } from "@/utils/game-selection.utils";
 import Logger from "@/lib/logger";
-import { currentDateTimeString } from "@/utils/utils";
 import { RedisService } from "@/lib/redis.service";
-import { CacheKeys } from "@/utils/redis.utils";
+import { CACHE_TTL_SECONDS, CacheKeys } from "@/utils/redis.utils";
 
 export default class MainGameService {
   /**
-   * Gets the daily song
+   * Gets the main game for a date, creating it on first request.
    *
-   * @param timeZone the user's time zone
-   * @returns the daily song
+   * @param localDate the player's local date, "yyyy-MM-dd"
+   * @returns the game's track
    */
   static async getDailySong(localDate: string): Promise<GameTrack> {
-    // Check if the track is cached in Redis
-    const track = await RedisService.getJSON<FirebaseGameTrack>(
-      CacheKeys.MAIN_GAME_TRACK(localDate),
-    );
-    if (track) return gameTrackTransformer(track);
+    const cached = await RedisService.getJSON<GameTrack>(CacheKeys.MAIN_GAME_TRACK(localDate));
+    if (cached) return gameTrackTransformer(cached);
 
-    const dailyGameTrack: FirebaseGameTrack | null = await db.getDocument("gameTracks", localDate);
-    if (dailyGameTrack) {
-      await RedisService.setJSON<FirebaseGameTrack>(
-        CacheKeys.MAIN_GAME_TRACK(localDate),
-        dailyGameTrack,
-        24 * 60 * 60, // Cache for 24 hours
-      );
-      return gameTrackTransformer(dailyGameTrack);
-    }
-
-    let mostRecentTracksSnapshot: MainGameSnapshot | null = await db.getLastDocument("allTracks");
-
-    if (!mostRecentTracksSnapshot) {
+    const mainId = await repos.playlists.getMainPlaylistId();
+    if (mainId === null) {
       Logger.info("Could not find a game snapshot", {
-        detail: "mostRecentTracksSnapshot is null. Has the database been seeded?",
+        detail: "No main playlist. Has the database been seeded?",
         method: MainGameService.getDailySong.name,
         data: { localDate },
       });
       throw new HttpException(404, "Could not find a game snapshot");
     }
 
-    let mostRecentTracksTracklist: FirebaseTrack[] = mostRecentTracksSnapshot.data.tracklist;
+    const game =
+      (await repos.games.getByDate(mainId, localDate)) ??
+      (await chooseNewGameTrack(mainId, localDate));
+    const gameTrack = gameWithTrackTransformer(game);
 
-    // If all tracks have been played, reset all tracks
-    let unplayedTracks = mostRecentTracksTracklist.filter((track) => !track.playedBefore);
-    if (unplayedTracks.length === 0) {
-      await resetAllMainGameTracks();
-      mostRecentTracksSnapshot = (await db.getLastDocument("allTracks")) as MainGameSnapshot;
-      mostRecentTracksTracklist = mostRecentTracksSnapshot.data.tracklist;
-      unplayedTracks = mostRecentTracksSnapshot.data.tracklist;
-    }
-
-    // Choose a random track from the unplayed tracks
-    const randomTrackIndex = Math.floor(Math.random() * unplayedTracks.length);
-    const chosenTrack = unplayedTracks[randomTrackIndex];
-
-    // Update the tracklist to mark the chosen track as played
-    const chosenTrackIndex = mostRecentTracksTracklist.findIndex(
-      (track) => track.trackPreview === chosenTrack.trackPreview,
-    );
-    mostRecentTracksTracklist[chosenTrackIndex].playedBefore = true;
-
-    const previousRecentGameTrack: {
-      id: string;
-      data: FirebaseGameTrack;
-    } | null = await db.getLastDocument("gameTracks");
-    const gameId = previousRecentGameTrack ? previousRecentGameTrack.data.id + 1 : 1;
-
-    const newGameTrack: FirebaseGameTrack = {
-      albumCover: chosenTrack.albumCover,
-      artists: chosenTrack.artists,
-      createdAt: currentDateTimeString(),
-      date: localDate,
-      externalUrl: chosenTrack.externalUrl,
-      id: gameId,
-      song: chosenTrack.song,
-      stats: {
-        0: 0,
-        1: 0,
-        2: 0,
-        3: 0,
-        4: 0,
-        5: 0,
-        6: 0,
-      },
-      totalPlays: 0,
-      trackPreview: chosenTrack.trackPreview,
-    };
-    await db.createDocument("gameTracks", localDate, newGameTrack);
-
-    const updatedDoc: FirebaseMainPlaylist = {
-      createdAt: mostRecentTracksSnapshot.id,
-      snapshotId: mostRecentTracksSnapshot.data.snapshotId,
-      tracklist: mostRecentTracksTracklist,
-      resetHistory: [], // resetHistory is not used in the main game
-    };
-    await db.updateDocument("allTracks", mostRecentTracksSnapshot.id, updatedDoc);
-
-    // Cache the new game track in Redis
-    await RedisService.setJSON<FirebaseGameTrack>(
+    await RedisService.setJSON<GameTrack>(
       CacheKeys.MAIN_GAME_TRACK(localDate),
-      newGameTrack,
-      24 * 60 * 60, // Cache for 24 hours
+      gameTrack,
+      CACHE_TTL_SECONDS,
     );
-
-    return gameTrackTransformer(newGameTrack);
+    return gameTrack;
   }
 
   /**
-   * Gets all of the songs in the database
+   * Gets every song in the main playlist, in playlist order.
    *
    * @returns List of song objects {song: String, artists: String[]}
    */
   static async getAllSongs(): Promise<Track[]> {
-    const snapshot: MainGameSnapshot | null = await db.getLastDocument("allTracks");
+    const cached = await RedisService.getJSON<Track[]>(CacheKeys.MAIN_TRACKLIST);
+    if (cached) return cached;
 
-    if (!snapshot) {
-      Logger.info("Could not find a game snapshot", {
-        detail: "snapshot is null. Has the database been seeded?",
-        method: MainGameService.getDailySong.name,
+    const mainId = await repos.playlists.getMainPlaylistId();
+    if (mainId === null) {
+      Logger.info("No main playlist; serving an empty tracklist", {
+        detail: "Has the database been seeded?",
       });
       return [];
     }
-    return tracksTransformer(snapshot.data.tracklist);
+
+    const tracklist = await repos.playlists.listTracks(mainId);
+    await RedisService.setJSON<Track[]>(CacheKeys.MAIN_TRACKLIST, tracklist, CACHE_TTL_SECONDS);
+    return tracklist;
   }
 
   /**
-   * Post game stats to database
+   * Counts one finished main game.
    *
-   * @param timeZone the user's time zone
-   * @param score the user's score
-   * @throws HttpException if stats update fails
+   * @param localDate the player's local date, "yyyy-MM-dd"
+   * @param score the player's score, an integer from 0 to 6
+   * @throws HttpException if there is no main game on that date
    * @returns status of post
    */
   static async postStats(localDate: string, score: number) {
-    try {
-      const todaysGameTrack: FirebaseGameTrack | null = await db.getDocument(
-        "gameTracks",
-        localDate,
-      );
-      if (!todaysGameTrack) throw Error("Game track not found");
-
-      todaysGameTrack.stats[score] = todaysGameTrack.stats[score] + 1;
-      todaysGameTrack.totalPlays = todaysGameTrack.totalPlays + 1;
-      await db.updateDocument("gameTracks", localDate, todaysGameTrack);
-      return { success: true };
-    } catch (error) {
-      Logger.error("Failed to post stats", {
-        error,
-        method: MainGameService.postStats.name,
-        data: { localDate, score },
-      });
+    const mainId = await repos.playlists.getMainPlaylistId();
+    const counted = mainId !== null && (await repos.games.incrementStats(mainId, localDate, score));
+    if (!counted) {
+      Logger.error("Failed to post stats", { playlistId: mainId, localDate, score });
       throw new HttpException(400, "Failed to post stats");
     }
+    return { success: true };
   }
 }

@@ -27,7 +27,10 @@ function dedupeBySpotifyId(input: TrackInput[]) {
 export class TracksRepo {
   constructor(private readonly db: DbExecutor) {}
 
-  /** Inserts or refreshes tracks by Spotify ID and returns one ref per distinct ID. */
+  /**
+   * Inserts tracks by Spotify ID, refreshing a stored track's cover, URL and missing preview but
+   * keeping its song and artists. Returns one ref per distinct ID.
+   */
   upsertMany(input: TrackInput[]): Promise<TrackRef[]> {
     // Copy only the known columns, so a stray key on an input object never reaches the insert.
     const rows = dedupeBySpotifyId(input)
@@ -52,10 +55,11 @@ export class TracksRepo {
           .values(chunk)
           .onConflictDoUpdate({
             target: tracks.spotifyId,
+            // song and artists stay as first stored. Players answer by picking a song from a
+            // playlist's tracklist, which is cached per playlist; renaming a shared track would
+            // leave other playlists' cached lists without a matching answer.
             set: {
               spotifyExternalUrl: excluded(tracks.spotifyExternalUrl),
-              song: excluded(tracks.song),
-              artists: excluded(tracks.artists),
               albumCover: excluded(tracks.albumCover),
               // An unavailable track stays unavailable, and tracks_preview_check forbids it a
               // preview, so a plain COALESCE would fail the whole statement.
