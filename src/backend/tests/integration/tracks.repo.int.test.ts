@@ -1,9 +1,10 @@
 import { asc, count, eq } from "drizzle-orm";
+import pg from "pg";
 import { ROWS_PER_STATEMENT } from "@/db/batch";
 import type { DbExecutor } from "@/db/registry";
 import { TracksRepo, type TrackInput } from "@/db/repos/tracks.repo";
 import { tracks } from "@/db/schema";
-import { getTestDb } from "@test/helpers/pg";
+import { getTestDb, waitUntilBlockedBy } from "@test/helpers/pg";
 import { spotifyLikeId } from "@test/factories/ids";
 import { makeTrack } from "@test/factories/tracks";
 
@@ -157,15 +158,39 @@ describe("TracksRepo", () => {
       expect(await storedTrack(spotifyId)).toMatchObject({ previewUnavailable: false });
     });
 
-    it("does not deadlock when overlapping batches arrive in opposite orders", async () => {
-      const batch = Array.from({ length: 200 }, () => incoming(spotifyLikeId("shared")));
-      await repo.upsertMany(batch);
+    it("locks rows in Spotify ID order, so it never deadlocks with a batch in the opposite order", async () => {
+      const [low, mid, high] = ["a", "m", "z"].map((c) => c.repeat(22));
+      for (const spotifyId of [low, mid, high]) await makeTrack({ spotifyId });
+      const holder = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
+      await holder.connect();
+      try {
+        const lockTrack = (spotifyId: string) =>
+          holder.query("SELECT id FROM tracks WHERE spotify_id = $1 FOR UPDATE", [spotifyId]);
+        const [{ pid }] = (await holder.query("SELECT pg_backend_pid() AS pid")).rows;
+        await holder.query("BEGIN");
+        await lockTrack(low);
 
-      for (let round = 0; round < 3; round++) {
-        await expect(
-          Promise.all([repo.upsertMany(batch), repo.upsertMany([...batch].reverse())]),
-        ).resolves.toHaveLength(2);
+        // Given highest first; an unsorted write would take `high` before waiting on `low`.
+        const pending = repo.upsertMany([high, mid, low].map((spotifyId) => incoming(spotifyId)));
+        await waitUntilBlockedBy(pid);
+        await lockTrack(high);
+        await holder.query("COMMIT");
+
+        await expect(pending).resolves.toHaveLength(3);
+      } finally {
+        await holder.end();
       }
+    });
+
+    it("writes nothing when a later chunk of the batch fails", async () => {
+      const valid = Array.from({ length: ROWS_PER_STATEMENT }, () => incoming(spotifyLikeId("ok")));
+      // Sorts last, so the failure lands in the second statement, after the first one succeeded.
+      const broken = { ...incoming("z".repeat(22)), song: null as unknown as string };
+
+      await expect(repo.upsertMany([...valid, broken])).rejects.toThrow();
+
+      const [{ n }] = await getTestDb().select({ n: count() }).from(tracks);
+      expect(n).toBe(0);
     });
   });
 

@@ -178,6 +178,31 @@ describe("GamesRepo", () => {
         await holder.end();
       }
     });
+
+    it("timestamps a game after a reset recorded while it waited for the lock", async () => {
+      const holder = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
+      await holder.connect();
+      try {
+        const [{ pid }] = (await holder.query("SELECT pg_backend_pid() AS pid")).rows;
+        await holder.query("BEGIN");
+        await holder.query("SELECT id FROM playlists WHERE id = $1 FOR UPDATE", [playlistId]);
+
+        const pending = repo.insertOrGet(playlistId, "2025-03-02", track.id, GAME_PREVIEW);
+        await waitUntilBlockedBy(pid);
+        const [{ reset_at }] = (
+          await holder.query(
+            "INSERT INTO playlist_resets (playlist_id, reset_at) VALUES ($1, clock_timestamp()) RETURNING reset_at",
+            [playlistId],
+          )
+        ).rows;
+        await holder.query("COMMIT");
+
+        const { game } = await pending;
+        expect(game.createdAt.getTime()).toBeGreaterThan(new Date(reset_at).getTime());
+      } finally {
+        await holder.end();
+      }
+    });
   });
 
   describe("incrementStats", () => {

@@ -1,11 +1,12 @@
 import { asc, eq } from "drizzle-orm";
+import pg from "pg";
 import {
   clearMainPlaylistIdMemo,
   eligiblePositionsQuery,
   PlaylistsRepo,
 } from "@/db/repos/playlists.repo";
 import { playlistResets, playlists, playlistTracks } from "@/db/schema";
-import { countRows, dbNow, getTestDb } from "@test/helpers/pg";
+import { countRows, dbNow, getTestDb, waitUntilBlockedBy } from "@test/helpers/pg";
 import { setupMainPlaylist } from "@test/helpers/setupMainPlaylist";
 import { makeGame } from "@test/factories/games";
 import { makePlaylist, makePlaylistReset, makePlaylistTrack } from "@test/factories/playlists";
@@ -358,5 +359,33 @@ describe("concurrency", () => {
 
     const final = (await positions(playlist.id)).map((row) => row.trackId);
     expect(lists).toContainEqual(final);
+  });
+
+  it("records a reset after a game committed while the pick waited for the lock", async () => {
+    const playlist = await makePlaylist();
+    const track = await makeTrack();
+    await makePlaylistTrack(playlist.id, 0, track.id);
+    const holder = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
+    await holder.connect();
+    try {
+      const [{ pid }] = (await holder.query("SELECT pg_backend_pid() AS pid")).rows;
+      await holder.query("BEGIN");
+      await holder.query("SELECT id FROM playlists WHERE id = $1 FOR UPDATE", [playlist.id]);
+
+      const pending = repo().pickCandidate(playlist.id, true);
+      await waitUntilBlockedBy(pid);
+      // Played and committed while the pick waits, with the time a real game insert records.
+      await holder.query(
+        `INSERT INTO games (playlist_id, game_number, game_date, track_id, preview_url, created_at)
+         VALUES ($1, 1, '2025-03-01', $2, 'https://held', clock_timestamp())`,
+        [playlist.id, track.id],
+      );
+      await holder.query("COMMIT");
+
+      // The track was just played, so only a reset that sorts after that game frees it again.
+      await expect(pending).resolves.toMatchObject({ track: { id: track.id }, didReset: true });
+    } finally {
+      await holder.end();
+    }
   });
 });

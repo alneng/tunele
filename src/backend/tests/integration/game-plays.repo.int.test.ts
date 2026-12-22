@@ -185,6 +185,20 @@ describe("GamePlaysRepo.upsertMany", () => {
     }
   });
 
+  it("writes nothing when a later chunk of the batch fails", async () => {
+    const { userSub, refs } = await setup(0);
+    const gameIds = await insertGames(refs, ROWS_PER_STATEMENT);
+    // An unknown game sorts last, so its foreign-key failure lands in the second statement.
+    const plays = [...gameIds, Math.max(...gameIds) + 1000].map((gameId) => ({
+      gameId,
+      ...finished,
+    }));
+
+    await expect(repo.upsertMany(userSub, plays)).rejects.toThrow();
+
+    expect(await storedPlays(userSub)).toHaveLength(0);
+  });
+
   it("returns 0 for no results", async () => {
     expect(await repo.upsertMany("no-such-user", [])).toBe(0);
   });

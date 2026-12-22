@@ -78,7 +78,8 @@ export class GamesRepo {
           gameDate: date,
           trackId,
           previewUrl,
-          // The statement's own time, so games and resets order by when they took the lock.
+          // The statement's time, not the transaction's start, which can precede a wait for the
+          // lock; a reset recorded during that wait must sort before this game.
           createdAt: sql`clock_timestamp()`,
         })
         .onConflictDoNothing({ target: [games.playlistId, games.gameDate] })

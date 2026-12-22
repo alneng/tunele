@@ -7,6 +7,7 @@ export const ROWS_PER_STATEMENT = 1000;
 
 /** Splits rows into statement-sized slices, each with the index of its first row. */
 export function* chunks<T>(rows: T[], size = ROWS_PER_STATEMENT): Generator<[number, T[]]> {
+  if (!Number.isInteger(size) || size < 1) throw new RangeError(`Chunk size must be >= 1: ${size}`);
   for (let start = 0; start < rows.length; start += size) {
     yield [start, rows.slice(start, start + size)];
   }

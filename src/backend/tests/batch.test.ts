@@ -24,4 +24,8 @@ describe("chunks", () => {
       expect(slices.flatMap(([, slice]) => slice)).toEqual(input);
     },
   );
+
+  it.each([0, -1, 1.5])("rejects a chunk size of %p instead of looping forever", (size) => {
+    expect(() => [...chunks([1, 2], size)]).toThrow(RangeError);
+  });
 });

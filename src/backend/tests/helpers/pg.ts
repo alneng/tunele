@@ -48,7 +48,8 @@ export async function countRows(table: PgTable, where?: SQL): Promise<number> {
 }
 
 /** Polls until some backend is waiting on a lock held by `pid`. */
-export async function waitUntilBlockedBy(pid: number, timeoutMs = 5000) {
+// Under Jest's 5 s test timeout, so a missing wait reports here instead of as a bare timeout.
+export async function waitUntilBlockedBy(pid: number, timeoutMs = 3000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const { rows } = await getTestDb().execute<{ blocked: boolean }>(
