@@ -63,6 +63,12 @@ export async function refreshPlaylist(
   });
 
   // Only after commit: a read between an earlier delete and the commit would re-cache the old list.
-  await RedisService.delete(CacheKeys.PLAYLIST_TRACKLIST(spotifyPlaylistId));
+  // A failure here must not fail the request: a retry would see the new snapshot and skip the
+  // refresh, so the error would buy nothing.
+  try {
+    await RedisService.delete(CacheKeys.PLAYLIST_TRACKLIST(spotifyPlaylistId));
+  } catch {
+    // Nothing to add to RedisService's own log.
+  }
   return playlist;
 }

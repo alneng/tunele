@@ -14,3 +14,6 @@ export const CacheKeys = {
   OIDC_STATE: (state: string) => `auth:oidc:state:${state}`,
   SESSION: (sessionId: string) => `auth:session:${sessionId}`,
 };
+
+/** How long game and tracklist responses stay cached. */
+export const CACHE_TTL_SECONDS = 24 * 60 * 60;

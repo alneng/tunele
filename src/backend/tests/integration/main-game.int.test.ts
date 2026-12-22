@@ -3,7 +3,6 @@ import { getPreview } from "spotify-audio-previews";
 import { games } from "@/db/schema";
 import Logger from "@/lib/logger";
 import MainGameService from "@/services/main-game.services";
-import { HttpException } from "@/utils/errors.utils";
 import { countRows, getTestDb } from "@test/helpers/pg";
 import { setupMainPlaylist } from "@test/helpers/setupMainPlaylist";
 import { makePlaylistTrack } from "@test/factories/playlists";
@@ -92,9 +91,10 @@ describe("MainGameService against Postgres", () => {
     const [game] = await mainGames(mainId);
     expect(game.stats).toEqual([1, 0, 0, 2, 0, 0, 0]);
 
-    await expect(MainGameService.postStats(NEXT_DATE, 3)).rejects.toThrow(
-      new HttpException(400, "Failed to post stats"),
-    );
+    await expect(MainGameService.postStats(NEXT_DATE, 3)).rejects.toMatchObject({
+      status: 400,
+      message: "Failed to post stats",
+    });
   });
 
   test("getAllSongs lists the main playlist in position order, keeping duplicates", async () => {

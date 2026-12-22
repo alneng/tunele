@@ -6,10 +6,8 @@ import { GameTrack, Track } from "@/types";
 import { refreshPlaylist } from "@/utils/custom-game.utils";
 import { HttpException } from "@/utils/errors.utils";
 import { chooseNewGameTrack } from "@/utils/game-selection.utils";
-import { CacheKeys } from "@/utils/redis.utils";
+import { CACHE_TTL_SECONDS, CacheKeys } from "@/utils/redis.utils";
 import { fetchPlaylist } from "@/utils/spotify.utils";
-
-const CACHE_TTL_SECONDS = 24 * 60 * 60;
 
 export default class CustomGameService {
   /**

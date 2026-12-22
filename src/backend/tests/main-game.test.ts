@@ -94,9 +94,10 @@ describe("MainGameService", () => {
     test("no main playlist is a 404", async () => {
       mockRepos.playlists.getMainPlaylistId.mockResolvedValue(null);
 
-      await expect(MainGameService.getDailySong(DATE)).rejects.toThrow(
-        new HttpException(404, "Could not find a game snapshot"),
-      );
+      await expect(MainGameService.getDailySong(DATE)).rejects.toMatchObject({
+        status: 404,
+        message: "Could not find a game snapshot",
+      });
       expect(mockRepos.games.getByDate).not.toHaveBeenCalled();
       expect(setJSON).not.toHaveBeenCalled();
     });
@@ -160,9 +161,10 @@ describe("MainGameService", () => {
     ])("$case is a 400", async ({ arrange }) => {
       arrange();
 
-      await expect(MainGameService.postStats(DATE, 4)).rejects.toThrow(
-        new HttpException(400, "Failed to post stats"),
-      );
+      await expect(MainGameService.postStats(DATE, 4)).rejects.toMatchObject({
+        status: 400,
+        message: "Failed to post stats",
+      });
     });
   });
 });

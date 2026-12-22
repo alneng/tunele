@@ -5,7 +5,7 @@ import { games, playlistResets, playlists, playlistTracks } from "@/db/schema";
 import Logger from "@/lib/logger";
 import { RedisService } from "@/lib/redis.service";
 import CustomGameService from "@/services/custom-game.services";
-import { EmptyPlaylistException, HttpException } from "@/utils/errors.utils";
+import { EmptyPlaylistException } from "@/utils/errors.utils";
 import { CacheKeys } from "@/utils/redis.utils";
 import { fetchPlaylist } from "@/utils/spotify.utils";
 import { getTestDb } from "@test/helpers/pg";
@@ -173,7 +173,8 @@ it("stores an empty Spotify playlist and rejects its game with a 400", async () 
 });
 
 it("rejects stats for an unknown playlist with a 400", async () => {
-  await expect(CustomGameService.postStats(PLAYLIST_ID, "2025-05-01", 3)).rejects.toThrow(
-    new HttpException(400, "Failed to post stats"),
-  );
+  await expect(CustomGameService.postStats(PLAYLIST_ID, "2025-05-01", 3)).rejects.toMatchObject({
+    status: 400,
+    message: "Failed to post stats",
+  });
 });

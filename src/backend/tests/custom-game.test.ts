@@ -5,7 +5,7 @@ import Logger from "@/lib/logger";
 import { RedisService } from "@/lib/redis.service";
 import CustomGameService from "@/services/custom-game.services";
 import { refreshPlaylist } from "@/utils/custom-game.utils";
-import { EmptyPlaylistException, HttpException } from "@/utils/errors.utils";
+import { EmptyPlaylistException } from "@/utils/errors.utils";
 import { chooseNewGameTrack } from "@/utils/game-selection.utils";
 import { CacheKeys } from "@/utils/redis.utils";
 import { fetchPlaylist } from "@/utils/spotify.utils";
@@ -65,6 +65,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(Logger, "error").mockImplementation(() => {});
   mockRedis.getJSON.mockResolvedValue(null);
+  mockRedis.delete.mockResolvedValue(true);
   mockFetchPlaylist.mockResolvedValue(spotifyPlaylist(SNAPSHOT, [spotifyItem("trackA")]));
   mockRepos.playlists.getBySpotifyId.mockResolvedValue(playlist);
   mockRepos.playlists.create.mockResolvedValue(playlist);
@@ -215,6 +216,16 @@ describe("refreshPlaylist", () => {
     expect(result).toEqual({ ...playlist, spotifySnapshotId: "snapshot-2" });
     expect(mockRedis.delete).toHaveBeenCalledWith(TRACKLIST_KEY);
   });
+
+  it("still returns the committed playlist when clearing its cached tracklist fails", async () => {
+    mockFetchPlaylist.mockResolvedValue(spotifyPlaylist("snapshot-2", [spotifyItem("trackA")]));
+    mockRedis.delete.mockRejectedValue(new Error("Redis unavailable"));
+
+    await expect(refreshPlaylist(PLAYLIST_ID, playlist)).resolves.toEqual({
+      ...playlist,
+      spotifySnapshotId: "snapshot-2",
+    });
+  });
 });
 
 describe("getAllSongs", () => {
@@ -260,9 +271,10 @@ describe("postStats", () => {
     mockRepos.playlists.getBySpotifyId.mockResolvedValue(c.stored);
     mockRepos.games.incrementStats.mockResolvedValue(false);
 
-    await expect(CustomGameService.postStats(PLAYLIST_ID, DATE, 4)).rejects.toThrow(
-      new HttpException(400, "Failed to post stats"),
-    );
+    await expect(CustomGameService.postStats(PLAYLIST_ID, DATE, 4)).rejects.toMatchObject({
+      status: 400,
+      message: "Failed to post stats",
+    });
     expect(Logger.error).toHaveBeenCalledWith("Failed to post stats", {
       spotifyPlaylistId: PLAYLIST_ID,
       playlistId: c.playlistId,

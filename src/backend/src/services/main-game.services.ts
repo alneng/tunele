@@ -5,9 +5,7 @@ import { GameTrack, Track } from "@/types";
 import { chooseNewGameTrack } from "@/utils/game-selection.utils";
 import Logger from "@/lib/logger";
 import { RedisService } from "@/lib/redis.service";
-import { CacheKeys } from "@/utils/redis.utils";
-
-const CACHE_TTL_SECONDS = 24 * 60 * 60;
+import { CACHE_TTL_SECONDS, CacheKeys } from "@/utils/redis.utils";
 
 export default class MainGameService {
   /**
@@ -54,9 +52,8 @@ export default class MainGameService {
 
     const mainId = await repos.playlists.getMainPlaylistId();
     if (mainId === null) {
-      Logger.info("Could not find a game snapshot", {
-        detail: "No main playlist. Has the database been seeded?",
-        method: MainGameService.getAllSongs.name,
+      Logger.info("No main playlist; serving an empty tracklist", {
+        detail: "Has the database been seeded?",
       });
       return [];
     }
@@ -78,10 +75,7 @@ export default class MainGameService {
     const mainId = await repos.playlists.getMainPlaylistId();
     const counted = mainId !== null && (await repos.games.incrementStats(mainId, localDate, score));
     if (!counted) {
-      Logger.error("Failed to post stats", {
-        method: MainGameService.postStats.name,
-        data: { localDate, score },
-      });
+      Logger.error("Failed to post stats", { playlistId: mainId, localDate, score });
       throw new HttpException(400, "Failed to post stats");
     }
     return { success: true };
