@@ -100,6 +100,7 @@ class Transformer {
   private readonly gamesByKey = new Map<string, GameRow>();
   private readonly gameDates = new Set<string>();
   private readonly resetKeys = new Set<string>();
+  private readonly nullPreviewPositions: PlaylistTrackRow[] = [];
 
   constructor(
     private readonly source: FirestoreExport,
@@ -293,6 +294,7 @@ class Transformer {
       if (typeof entry.spotifyUri !== "string" || !SPOTIFY_ID.test(entry.spotifyUri)) return;
       const row: PlaylistTrackRow = { playlistKey, position, spotifyId: entry.spotifyUri };
       this.rows.playlistTracks.push(row);
+      if (entry.nullPreview === true) this.nullPreviewPositions.push(row);
     });
   }
 
@@ -415,6 +417,20 @@ class Transformer {
       ) {
         drift("null_preview_partial", listEntries);
       }
+    }
+
+    // Firestore flags nullPreview per entry, but preview_unavailable is per track, so a flagged
+    // position whose track is playable elsewhere becomes pickable in Postgres.
+    const unavailable = new Set(
+      this.rows.tracks.filter((t) => t.previewUnavailable).map((t) => t.spotifyId),
+    );
+    for (const { playlistKey, position, spotifyId } of this.nullPreviewPositions) {
+      if (unavailable.has(spotifyId)) continue;
+      this.report.drift.push({
+        kind: "null_preview_position_playable",
+        spotifyId,
+        sources: [`${playlistKey} position ${position}`],
+      });
     }
   }
 

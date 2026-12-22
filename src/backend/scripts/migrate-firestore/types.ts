@@ -101,7 +101,8 @@ export type DriftKind =
   | "metadata"
   | "preview_missing"
   | "preview_conflict"
-  | "null_preview_partial";
+  | "null_preview_partial"
+  | "null_preview_position_playable";
 export type DriftCase = { kind: DriftKind; spotifyId: string; sources: string[] };
 
 export type FatalKind =

@@ -54,6 +54,7 @@ describe("migrate-firestore load and validate", () => {
       ok: true,
       failures: [],
       allowedExceptions: [{ playlist: "plDup", position: 2, spotifyId: sid("x") }],
+      playableDespiteNullPreview: [],
     });
   });
 
@@ -83,8 +84,57 @@ describe("migrate-firestore load and validate", () => {
       sourceOf({ customPlaylists: [customPlaylist("plLegacy", { tracklist: [legacy] })] }),
     );
 
-    expect(validation).toEqual({ ok: true, failures: [], allowedExceptions: [] });
+    expect(validation).toEqual({
+      ok: true,
+      failures: [],
+      allowedExceptions: [],
+      playableDespiteNullPreview: [],
+    });
   });
+
+  it.each([
+    {
+      allow: true,
+      ok: true,
+      failures: [],
+      playable: [{ playlist: "plNull", position: 0, spotifyId: sid("m3") }],
+    },
+    {
+      allow: false,
+      ok: false,
+      failures: [
+        {
+          check: "eligibility",
+          ref: { playlist: "plNull", position: 0, spotifyId: sid("m3") },
+          problem: "eligible in Postgres only",
+        },
+      ],
+      playable: [],
+    },
+  ])(
+    "classes a nullPreview position whose track has a preview elsewhere (allowed: $allow)",
+    async ({ allow, ok, failures, playable }) => {
+      const source = backfillSource();
+      source.customPlaylists.push(
+        customPlaylist("plNull", {
+          tracklist: [entry("m3", { trackPreview: null, nullPreview: true })],
+        }),
+      );
+      const result = transform(source, NOW);
+      await load(getTestDb(), result.rows);
+
+      const validation = await validate(getTestDb(), source, result, {
+        allowPlayableDespiteNullPreview: allow,
+      });
+
+      expect(validation).toEqual({
+        ok,
+        failures,
+        allowedExceptions: [{ playlist: "plDup", position: 2, spotifyId: sid("x") }],
+        playableDespiteNullPreview: playable,
+      });
+    },
+  );
 
   it("fails the row count when the transform skips a document without recording a drop", async () => {
     const source = backfillSource();

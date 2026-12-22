@@ -49,10 +49,21 @@ export type ValidationFailure = {
  */
 export type EligibilityException = { playlist: PlaylistKey; position: number; spotifyId: string };
 
+/**
+ * Whether a position Firestore flags nullPreview, but whose track Postgres can pick, passes
+ * validation. Postgres marks a preview unavailable per track, and a picked track without a preview
+ * is scraped again and marked then if it truly has none.
+ */
+const ALLOW_PLAYABLE_DESPITE_NULL_PREVIEW = true;
+
+type ValidateOptions = { allowPlayableDespiteNullPreview?: boolean };
+
 export type ValidationResult = {
   ok: boolean;
   failures: ValidationFailure[];
   allowedExceptions: EligibilityException[];
+  /** Positions Postgres offers although Firestore flags them nullPreview, when allowed. */
+  playableDespiteNullPreview: EligibilityException[];
 };
 
 const TABLES = {
@@ -382,9 +393,11 @@ async function checkEligibility(
   db: DbExecutor,
   source: FirestoreExport,
   result: TransformResult,
-): Promise<{ failures: ValidationFailure[]; allowed: EligibilityException[] }> {
+  allowPlayableDespiteNullPreview: boolean,
+) {
   const failures: ValidationFailure[] = [];
   const allowed: EligibilityException[] = [];
+  const playableDespiteNullPreview: EligibilityException[] = [];
   const ids = new Map(
     (await db.select({ key: playlistKey, id: playlists.id }).from(playlists)).map((p) => [
       p.key,
@@ -412,10 +425,15 @@ async function checkEligibility(
     const positions = [...new Set([...inPostgres, ...inFirestore])].sort((a, b) => a - b);
     for (const position of positions) {
       if (inPostgres.has(position) === inFirestore.has(position)) continue;
-      const spotifyId = tracklist[position]?.spotifyUri ?? "";
+      const entry = tracklist[position];
+      const spotifyId = entry?.spotifyUri ?? "";
       const ref = { playlist: key, position, spotifyId };
       if (inPostgres.has(position)) {
-        failures.push({ check: "eligibility", ref, problem: "eligible in Postgres only" });
+        if (allowPlayableDespiteNullPreview && !entry?.playedBefore && entry?.nullPreview) {
+          playableDespiteNullPreview.push(ref);
+        } else {
+          failures.push({ check: "eligibility", ref, problem: "eligible in Postgres only" });
+        }
         continue;
       }
       const playedElsewhere = tracklist.some(
@@ -425,7 +443,7 @@ async function checkEligibility(
       else failures.push({ check: "eligibility", ref, problem: "eligible in Firestore only" });
     }
   }
-  return { failures, allowed };
+  return { failures, allowed, playableDespiteNullPreview };
 }
 
 async function checkGames(db: DbExecutor, source: FirestoreExport) {
@@ -474,13 +492,19 @@ export async function validate(
   db: DbExecutor,
   source: FirestoreExport,
   result: TransformResult,
+  { allowPlayableDespiteNullPreview = ALLOW_PLAYABLE_DESPITE_NULL_PREVIEW }: ValidateOptions = {},
 ): Promise<ValidationResult> {
   const failures = [
     ...(await checkRowCounts(db, source, result)),
     ...(await checkContent(db, result)),
     ...(await checkUserApi(db, source, result)),
   ];
-  const eligibility = await checkEligibility(db, source, result);
+  const eligibility = await checkEligibility(db, source, result, allowPlayableDespiteNullPreview);
   failures.push(...eligibility.failures, ...(await checkGames(db, source)));
-  return { ok: failures.length === 0, failures, allowedExceptions: eligibility.allowed };
+  return {
+    ok: failures.length === 0,
+    failures,
+    allowedExceptions: eligibility.allowed,
+    playableDespiteNullPreview: eligibility.playableDespiteNullPreview,
+  };
 }

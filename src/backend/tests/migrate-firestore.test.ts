@@ -557,7 +557,7 @@ describe("migrate-firestore transform", () => {
         song: "Song t",
         preview: null,
         unavailable: false,
-        drift: ["null_preview_partial"],
+        drift: ["null_preview_partial", "null_preview_position_playable"],
       },
     ],
     [
@@ -574,7 +574,7 @@ describe("migrate-firestore transform", () => {
         song: "Song t",
         preview: previewUrl("t-game"),
         unavailable: false,
-        drift: ["preview_missing"],
+        drift: ["preview_missing", "null_preview_position_playable"],
       },
     ],
   ];
@@ -592,6 +592,26 @@ describe("migrate-firestore transform", () => {
     ]);
     expect(report.drift.map((d) => d.kind).sort()).toEqual([...c.drift].sort());
     expect(report.fatal).toEqual([]);
+  });
+
+  it("reports each nullPreview position whose track Postgres can still pick", () => {
+    const flagged = { trackPreview: null, nullPreview: true };
+    const { report } = transform(
+      sourceOf({
+        allTracks: [mainSnapshot("2024-01-01 00:00:00", [entry("a"), entry("b", flagged)])],
+        customPlaylists: [
+          customPlaylist("plA", {
+            tracklist: [entry("b", flagged), entry("b"), entry("c", flagged)],
+          }),
+        ],
+      }),
+      NOW,
+    );
+
+    expect(report.drift.filter((d) => d.kind === "null_preview_position_playable")).toEqual([
+      { kind: "null_preview_position_playable", spotifyId: sid("b"), sources: ["main position 1"] },
+      { kind: "null_preview_position_playable", spotifyId: sid("b"), sources: ["plA position 0"] },
+    ]);
   });
 
   it("resolves user results to games by playlist and number and drops the unmatched", () => {
