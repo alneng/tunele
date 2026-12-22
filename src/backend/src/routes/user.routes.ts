@@ -3,9 +3,8 @@ import { param } from "express-validator";
 import {
   isValidJsonBody,
   isValidUserId,
-  savedGameDataSchema,
-  validateBody,
   validateInputs,
+  validateSavedGameData,
 } from "@/utils/validation.utils";
 import UserController from "@/controllers/user.controllers";
 import { requireAuth } from "@/middleware/auth.middleware";
@@ -27,7 +26,7 @@ router.post(
   isValidUserId(param("id")),
   isValidJsonBody(),
   validateInputs,
-  validateBody(savedGameDataSchema),
+  validateSavedGameData,
   UserController.updateUserData,
 );
 

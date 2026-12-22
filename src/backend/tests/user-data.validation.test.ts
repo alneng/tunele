@@ -1,6 +1,8 @@
 import type { NextFunction, Request, Response } from "express";
-import { savedGameDataSchema, validateBody } from "@/utils/validation.utils";
+import Logger from "@/lib/logger";
+import { validateSavedGameData } from "@/utils/validation.utils";
 
+const USER_ID = "123456789012345678901";
 const PLAYLIST_ID = "37i9dQZF1DXcBWIGoYBM5M";
 
 const skipped = {
@@ -14,6 +16,11 @@ const correct = {
   isCorrect: true,
   isSkipped: false,
   isArtist: true,
+};
+const longAnswer = {
+  formattedString: "x".repeat(2000),
+  song: "x".repeat(500),
+  artists: Array(50).fill("x".repeat(500)),
 };
 
 function validBody() {
@@ -33,36 +40,42 @@ function validBody() {
 }
 
 type Body = ReturnType<typeof validBody>;
+type Result = Body["main"][number];
 
 function run(body: unknown) {
-  const req = { body } as Request;
+  const req = { body, params: { id: USER_ID } } as unknown as Request;
   const json = jest.fn();
   const res = { status: jest.fn(() => ({ json })) } as unknown as Response;
   const next = jest.fn() as NextFunction;
-  validateBody(savedGameDataSchema)(req, res, next);
+  validateSavedGameData(req, res, next);
   return { req, res, json, next };
 }
 
-describe("validateBody(savedGameDataSchema)", () => {
+const withMain = (b: Body, index: number, result: unknown) => ({
+  ...b,
+  main: b.main.map((r, i) => (i === index ? result : r)),
+});
+const withGuess = (b: Body, guess: unknown) =>
+  withMain(b, 1, { ...b.main[1], guessList: [skipped, guess] });
+
+describe("validateSavedGameData", () => {
+  let warn: jest.SpyInstance;
+  beforeEach(() => {
+    warn = jest.spyOn(Logger, "warn").mockImplementation(() => Logger);
+  });
+  afterEach(() => warn.mockRestore());
+
   it.each<{ case: string; edit: (body: Body) => unknown }>([
     { case: "a complete body", edit: (b) => b },
     { case: "no results at all", edit: () => ({ main: [], custom: {} }) },
     { case: "a playlist with no results", edit: (b) => ({ ...b, custom: { [PLAYLIST_ID]: [] } }) },
     {
       case: "an unstarted result",
-      edit: (b) => ({ ...b, main: [{ ...b.main[2], hasStarted: false, guessList: [] }] }),
+      edit: (b) => withMain(b, 2, { ...b.main[2], hasStarted: false, guessList: [] }),
     },
     {
-      case: "long but plausible strings",
-      edit: (b) => {
-        const answer = {
-          formattedString: "x".repeat(2000),
-          song: "x".repeat(500),
-          artists: Array(50).fill("x".repeat(500)),
-        };
-        b.main[0].guessList = [{ ...correct, answer }];
-        return b;
-      },
+      case: "a guess with strings at their limits",
+      edit: (b) => withGuess(b, { ...correct, answer: longAnswer }),
     },
   ])("passes $case through", ({ edit }) => {
     const body = edit(validBody());
@@ -71,6 +84,7 @@ describe("validateBody(savedGameDataSchema)", () => {
     expect(res.status).not.toHaveBeenCalled();
     expect(next).toHaveBeenCalledTimes(1);
     expect(req.body).toEqual(body);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("strips keys the schema does not know at every level", () => {
@@ -96,119 +110,122 @@ describe("validateBody(savedGameDataSchema)", () => {
     });
   });
 
-  it.each<{ case: string; path?: string; edit: (body: Body) => unknown }>([
-    { case: "a non-object body", edit: () => [] },
-    { case: "a missing main", path: "main", edit: (b) => ({ custom: b.custom }) },
-    { case: "a missing custom", path: "custom", edit: (b) => ({ main: b.main }) },
-    {
-      case: "a non-integer score",
-      path: "main[0].score",
-      edit: (b) => ((b.main[0].score = 1.5), b),
-    },
-    { case: "a score of 7", path: "main[0].score", edit: (b) => ((b.main[0].score = 7), b) },
-    { case: "a negative score", path: "main[0].score", edit: (b) => ((b.main[0].score = -1), b) },
-    { case: "a game ID of 0", path: "main[0].id", edit: (b) => ((b.main[0].id = 0), b) },
-    {
-      case: "a game ID past the integer column",
-      path: "main[0].id",
-      edit: (b) => ((b.main[0].id = 2 ** 31), b),
-    },
-    {
-      case: "a string game ID",
-      path: "main[0].id",
-      edit: (b) => ({ ...b, main: [{ ...b.main[0], id: "1" }] }),
-    },
-    {
-      case: "a string boolean",
-      path: "main[0].hasFinished",
-      edit: (b) => ({ ...b, main: [{ ...b.main[0], hasFinished: "true" }] }),
-    },
-    {
-      case: "a string guess flag",
-      path: "main[1].guessList[1].isCorrect",
-      edit: (b) => ((b.main[1].guessList[1] = { ...correct, isCorrect: "false" as never }), b),
-    },
+  it.each<{ case: string; index: number; result: (r: Result) => unknown }>([
+    { case: "a non-integer score", index: 0, result: (r) => ({ ...r, score: 1.5 }) },
+    { case: "a score of 7", index: 0, result: (r) => ({ ...r, score: 7 }) },
+    { case: "a negative score", index: 0, result: (r) => ({ ...r, score: -1 }) },
+    { case: "a game ID of 0", index: 0, result: (r) => ({ ...r, id: 0 }) },
+    { case: "a game ID past the integer column", index: 0, result: (r) => ({ ...r, id: 2 ** 31 }) },
+    { case: "a string game ID", index: 0, result: (r) => ({ ...r, id: "1" }) },
+    { case: "a string boolean", index: 0, result: (r) => ({ ...r, hasFinished: "true" }) },
+    { case: "a missing guess list", index: 0, result: (r) => ({ ...r, guessList: undefined }) },
     {
       case: "seven guesses",
-      path: "main[0].guessList",
-      edit: (b) => ((b.main[0].guessList = Array(7).fill(skipped)), b),
-    },
-    {
-      case: "a missing guess list",
-      path: "main[0].guessList",
-      edit: (b) => ({ ...b, main: [{ ...b.main[0], guessList: undefined }] }),
-    },
-    {
-      case: "an oversized song",
-      path: "main[1].guessList[1].answer.song",
-      edit: (b) => (
-        (b.main[1].guessList[1] = {
-          ...correct,
-          answer: { ...correct.answer, song: "x".repeat(501) },
-        }),
-        b
-      ),
-    },
-    {
-      case: "an oversized formatted string",
-      path: "main[1].guessList[1].answer.formattedString",
-      edit: (b) => (
-        (b.main[1].guessList[1] = {
-          ...correct,
-          answer: { ...correct.answer, formattedString: "x".repeat(2001) },
-        }),
-        b
-      ),
-    },
-    {
-      case: "too many artists",
-      path: "main[1].guessList[1].answer.artists",
-      edit: (b) => (
-        (b.main[1].guessList[1] = {
-          ...correct,
-          answer: { ...correct.answer, artists: Array(51).fill("A") },
-        }),
-        b
-      ),
-    },
-    {
-      case: "a NUL character in a song",
-      path: "main[1].guessList[1].answer.song",
-      edit: (b) => (
-        (b.main[1].guessList[1] = { ...correct, answer: { ...correct.answer, song: "a\u0000b" } }),
-        b
-      ),
+      index: 0,
+      result: (r) => ({ ...r, guessList: Array(7).fill(skipped) }),
     },
     {
       case: "a guess list over the size limit",
-      path: "main[0].guessList",
-      edit: (b) => {
-        const answer = {
-          formattedString: "x".repeat(2000),
-          song: "x".repeat(500),
-          artists: Array(50).fill("x".repeat(500)),
-        };
-        b.main[0].guessList = Array(6).fill({ ...skipped, answer });
-        return b;
-      },
+      index: 0,
+      result: (r) => ({ ...r, guessList: Array(6).fill({ ...skipped, answer: longAnswer }) }),
     },
     {
-      case: "a playlist key of the wrong length",
-      path: "custom",
-      edit: (b) => ({ ...b, custom: { [PLAYLIST_ID.slice(1)]: [] } }),
+      case: "a string guess flag",
+      index: 1,
+      result: (r) => ({ ...r, guessList: [skipped, { ...correct, isCorrect: "false" }] }),
     },
     {
-      case: "a playlist key with a non-alphanumeric character",
-      path: "custom",
-      edit: (b) => ({ ...b, custom: { [`${PLAYLIST_ID.slice(1)}-`]: [] } }),
+      case: "an oversized song",
+      index: 1,
+      result: (r) => ({
+        ...r,
+        guessList: [skipped, { ...correct, answer: { ...correct.answer, song: "x".repeat(501) } }],
+      }),
     },
     {
-      case: "a playlist that is not an array",
-      path: `custom.${PLAYLIST_ID}`,
-      edit: (b) => ({ ...b, custom: { [PLAYLIST_ID]: {} } }),
+      case: "an oversized formatted string",
+      index: 1,
+      result: (r) => ({
+        ...r,
+        guessList: [
+          skipped,
+          { ...correct, answer: { ...correct.answer, formattedString: "x".repeat(2001) } },
+        ],
+      }),
     },
-  ])("responds 400 for $case without echoing values", ({ path, edit }) => {
-    const body = edit(validBody());
+    {
+      case: "too many artists",
+      index: 1,
+      result: (r) => ({
+        ...r,
+        guessList: [
+          skipped,
+          { ...correct, answer: { ...correct.answer, artists: Array(51).fill("A") } },
+        ],
+      }),
+    },
+    {
+      case: "a NUL character in a song",
+      index: 1,
+      result: (r) => ({
+        ...r,
+        guessList: [skipped, { ...correct, answer: { ...correct.answer, song: "a\u0000b" } }],
+      }),
+    },
+    { case: "a non-object result", index: 2, result: () => "result" },
+  ])("drops a result with $case and keeps the rest", ({ index, result }) => {
+    const body = validBody();
+    const { req, res, next } = run(withMain(body, index, result(body.main[index])));
+
+    expect(res.status).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.body).toStrictEqual({
+      main: body.main.filter((_, i) => i !== index),
+      custom: body.custom,
+    });
+    expect(warn).toHaveBeenCalledWith(expect.any(String), { userId: USER_ID, invalid: 1 });
+  });
+
+  it.each<{
+    case: string;
+    custom: Record<string, unknown>;
+    kept: Record<string, unknown>;
+    invalid: number;
+  }>([
+    {
+      case: "a key of the wrong length",
+      custom: { [PLAYLIST_ID.slice(1)]: [{}, {}] },
+      kept: {},
+      invalid: 2,
+    },
+    {
+      case: "a non-alphanumeric key",
+      custom: { [`${PLAYLIST_ID.slice(1)}-`]: [{}] },
+      kept: {},
+      invalid: 1,
+    },
+    {
+      case: "a value that is not an array",
+      custom: { ["a".repeat(22)]: {} },
+      kept: { ["a".repeat(22)]: [] },
+      invalid: 1,
+    },
+  ])("drops a playlist with $case and keeps the rest", ({ custom, kept, invalid }) => {
+    const body = validBody();
+    const { req, next } = run({ ...body, custom: { ...body.custom, ...custom } });
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.body).toStrictEqual({ main: body.main, custom: { ...body.custom, ...kept } });
+    expect(warn).toHaveBeenCalledWith(expect.any(String), { userId: USER_ID, invalid });
+  });
+
+  it.each<{ case: string; path?: string; body: unknown }>([
+    { case: "a non-object body", body: [] },
+    { case: "a missing main", path: "main", body: { custom: {} } },
+    { case: "a missing custom", path: "custom", body: { main: [] } },
+    { case: "a main that is not an array", path: "main", body: { main: {}, custom: {} } },
+    { case: "a custom that is not an object", path: "custom", body: { main: [], custom: [] } },
+  ])("responds 400 for $case without echoing values", ({ path, body }) => {
     const { res, json, next } = run(body);
 
     expect(next).not.toHaveBeenCalled();

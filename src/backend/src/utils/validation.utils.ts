@@ -2,7 +2,8 @@ import { Request, Response, NextFunction } from "express";
 import { body, ValidationChain, validationResult } from "express-validator";
 import { DateTime } from "luxon";
 import { z } from "zod";
-import type { SavedGameData } from "@/types/game.types";
+import Logger from "@/lib/logger";
+import type { GameResult, SavedGameData } from "@/types/game.types";
 
 export const validateInputs = (req: Request, res: Response, next: NextFunction) => {
   const errors = validationResult(req);
@@ -89,12 +90,17 @@ const gameResultSchema = z.object({
       (guesses) => JSON.stringify(guesses).length <= MAX_GUESS_LIST_CHARS,
       `Must serialize to at most ${MAX_GUESS_LIST_CHARS} characters`,
     ),
-});
+}) satisfies z.ZodType<GameResult>;
 
-export const savedGameDataSchema = z.object({
-  main: z.array(gameResultSchema),
-  custom: z.record(z.string().regex(/^[A-Za-z0-9]{22}$/), z.array(gameResultSchema)),
-}) satisfies z.ZodType<SavedGameData>;
+const PLAYLIST_KEY = /^[A-Za-z0-9]{22}$/;
+
+// Only the outer shape is required. The client re-sends every stored result on each sync, so
+// rejecting the body over one bad result would block that user's syncs for good; results are
+// checked one by one instead.
+const savedGameDataEnvelope = z.object({
+  main: z.array(z.unknown()),
+  custom: z.record(z.string(), z.unknown()),
+});
 
 function formatPath(path: PropertyKey[]): string {
   return path
@@ -103,26 +109,45 @@ function formatPath(path: PropertyKey[]): string {
 }
 
 /**
- * Replaces `req.body` with its parsed value, dropping unknown keys. On failure responds 400 in the
- * shape `validateInputs` uses, naming fields but never echoing submitted values.
+ * Replaces `req.body` with the results that match the schema, without unknown keys, and logs how
+ * many it dropped. Responds 400, in the shape `validateInputs` uses, only when `main` or `custom`
+ * is missing or malformed; errors name fields but never echo submitted values.
  */
-export function validateBody(schema: z.ZodType) {
-  return function (req: Request, res: Response, next: NextFunction) {
-    const result = schema.safeParse(req.body);
-    if (result.success) {
-      req.body = result.data;
-      return next();
-    }
-    const errors = result.error.issues.map((issue) => {
-      // A rejected record key is itself submitted data, so point at the record instead.
-      const path = issue.code === "invalid_key" ? issue.path.slice(0, -1) : issue.path;
-      return {
-        type: "field",
-        msg: issue.message,
-        location: "body",
-        ...(path.length > 0 && { path: formatPath(path) }),
-      };
-    });
+export function validateSavedGameData(req: Request, res: Response, next: NextFunction) {
+  const envelope = savedGameDataEnvelope.safeParse(req.body);
+  if (!envelope.success) {
+    const errors = envelope.error.issues.map((issue) => ({
+      type: "field",
+      msg: issue.message,
+      location: "body",
+      ...(issue.path.length > 0 && { path: formatPath(issue.path) }),
+    }));
     return res.status(400).json({ errors });
+  }
+
+  let invalid = 0;
+  const validResults = (items: unknown): GameResult[] => {
+    if (!Array.isArray(items)) {
+      invalid += 1;
+      return [];
+    }
+    return items.flatMap((item) => {
+      const result = gameResultSchema.safeParse(item);
+      if (result.success) return [result.data];
+      invalid += 1;
+      return [];
+    });
   };
+
+  const custom: SavedGameData["custom"] = {};
+  for (const [key, items] of Object.entries(envelope.data.custom)) {
+    if (PLAYLIST_KEY.test(key)) custom[key] = validResults(items);
+    else invalid += Array.isArray(items) ? items.length : 1;
+  }
+  req.body = { main: validResults(envelope.data.main), custom } satisfies SavedGameData;
+
+  if (invalid > 0) {
+    Logger.warn("Dropped invalid synced results", { userId: req.params.id, invalid });
+  }
+  next();
 }
