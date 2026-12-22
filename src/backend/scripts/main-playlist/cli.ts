@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { CacheKeys } from "@/utils/redis.utils";
-import { runCommand, UsageError } from "../lib/cli";
+import { OperatorError, runCommand, UsageError } from "../lib/cli";
 import { type DirectDatabase, openDirectDatabase } from "../lib/direct-db";
 import {
   type FetchPlaylist,
@@ -58,6 +58,22 @@ async function fetchFromSpotify(spotifyPlaylistId: string) {
   }
 }
 
+// The app's Spotify client fails with HttpExceptions whose messages are fixed text, such as a
+// private or missing playlist, which the operator needs to read rather than a bare class name.
+function refuseOnHttpError(fetchPlaylist: FetchPlaylist): FetchPlaylist {
+  return async (spotifyPlaylistId) => {
+    try {
+      return await fetchPlaylist(spotifyPlaylistId);
+    } catch (error) {
+      const status = (error as { status?: unknown }).status;
+      if (error instanceof Error && typeof status === "number") {
+        throw new OperatorError(`Spotify request failed (${status}): ${error.message}`);
+      }
+      throw error;
+    }
+  };
+}
+
 function formatLoadSummary(spotifyPlaylistId: string, summary: LoadSummary): string {
   return [
     `Loaded Spotify playlist ${spotifyPlaylistId} into the main playlist (id ${summary.playlistId})`,
@@ -94,7 +110,11 @@ export function runLoad(
       throw new UsageError("A Spotify playlist ID is 22 letters and digits");
     }
     await withDatabase(confirm, async ({ db }) => {
-      const summary = await loadMainPlaylist(db, spotifyPlaylistId, fetchPlaylist);
+      const summary = await loadMainPlaylist(
+        db,
+        spotifyPlaylistId,
+        refuseOnHttpError(fetchPlaylist),
+      );
       console.log(formatLoadSummary(spotifyPlaylistId, summary));
     });
   });

@@ -91,4 +91,17 @@ describe("main playlist CLI", () => {
     expect(printed).toContain("code 23505");
     for (const secret of QUERY_ERROR_SECRETS) expect(printed).not.toContain(secret);
   });
+
+  it("prints the Spotify client's own message when the playlist can't be fetched", async () => {
+    const notFound = Object.assign(new Error("Failed to use playlist: Playlist not found"), {
+      status: 404,
+    });
+    const fetchPlaylist = jest.fn().mockRejectedValue(notFound);
+
+    expect(await runLoad([PLAYLIST_ID, "--confirm", HOST], fetchPlaylist)).toBe(1);
+
+    expect(errors.mock.calls.flat().join("\n")).toContain(
+      "Spotify request failed (404): Failed to use playlist: Playlist not found",
+    );
+  });
 });
