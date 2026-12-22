@@ -1,4 +1,6 @@
+import type { LoadSummary } from "./load";
 import type { IssueRef, TransformReport } from "./types";
+import { CHECKS, type ValidationResult } from "./validate";
 
 const DRIFT_SAMPLE = 10;
 
@@ -58,4 +60,29 @@ export function formatReport(report: TransformReport, verbose: boolean): string 
   for (const issue of report.fatal) lines.push(`  ${issue.kind}: ${formatRef(issue.ref)}`);
 
   return lines.join("\n").trimStart();
+}
+
+export function formatLoadSummary(summary: LoadSummary): string {
+  return ["Loaded rows", ...Object.entries(summary).map(([table, n]) => `  ${table}: ${n}`)].join(
+    "\n",
+  );
+}
+
+/** Names failing rows by natural key and differing fields by name; never prints values. */
+export function formatValidation(result: ValidationResult): string {
+  const lines: string[] = [];
+  for (const check of CHECKS) {
+    const failures = result.failures.filter((f) => f.check === check);
+    lines.push(`  ${check}: ${failures.length === 0 ? "ok" : `${failures.length} failed`}`);
+    for (const f of failures) {
+      const where = [f.table, formatRef(f.ref)].filter(Boolean).join(" ");
+      const fields = f.fields ? ` (${f.fields.join(", ")})` : "";
+      lines.push(`    ${where}: ${f.problem}${fields}`);
+    }
+  }
+  if (result.allowedExceptions.length > 0) {
+    lines.push(`  Allowed eligibility exceptions (${result.allowedExceptions.length})`);
+    for (const e of result.allowedExceptions) lines.push(`    ${formatRef(e)}`);
+  }
+  return [`Validation: ${result.ok ? "passed" : "FAILED"}`, ...lines].join("\n");
 }
