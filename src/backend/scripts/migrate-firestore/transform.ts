@@ -3,6 +3,7 @@ import { DateTime } from "luxon";
 import {
   COLLECTIONS,
   MAIN_PLAYLIST_KEY,
+  gameKey,
   type DriftCase,
   type FatalIssue,
   type FirestoreExport,
@@ -49,7 +50,7 @@ export function parseEasternTimestamp(value: unknown): Date | null {
  * Custom game dates and reset labels both become 00:00 UTC, so a game on its reset day lands
  * exactly on the reset instant and the eligibility query's `>=` still counts it as played.
  */
-export function parseUtcDateLabel(value: unknown): Date | null {
+function parseUtcDateLabel(value: unknown): Date | null {
   if (typeof value !== "string") return null;
   const parsed = DateTime.fromFormat(value, "yyyy-MM-dd", { zone: "utc" });
   return parsed.isValid ? parsed.toJSDate() : null;
@@ -100,6 +101,7 @@ class Transformer {
   private readonly gamesByKey = new Map<string, GameRow>();
   private readonly gameDates = new Set<string>();
   private readonly resetKeys = new Set<string>();
+  private readonly nullPreviewPositions: PlaylistTrackRow[] = [];
 
   constructor(
     private readonly source: FirestoreExport,
@@ -156,26 +158,34 @@ class Transformer {
       .filter((s): s is { doc: (typeof s)["doc"]; createdAt: Date } => s.createdAt !== null)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
 
+    // Without a tracklist the main games are still checked, so one run reports every fatal issue.
     if (snapshots.length === 0) {
       this.fatal("no_main_tracklist", { collection: "allTracks" });
-      return;
+    } else {
+      this.rows.playlists.push({
+        key: MAIN_PLAYLIST_KEY,
+        source: "main",
+        spotifyPlaylistId: null,
+        spotifySnapshotId: null,
+        createdAt: snapshots[0].createdAt,
+      });
+
+      for (const { doc, createdAt } of snapshots) {
+        this.addListTracks(doc.data.tracklist ?? [], `main:${doc.id}`, createdAt.getTime());
+        this.addReset(MAIN_PLAYLIST_KEY, createdAt, null);
+      }
+
+      const latest = snapshots[snapshots.length - 1].doc.data.tracklist ?? [];
+      this.addPlaylistTracks(MAIN_PLAYLIST_KEY, latest);
     }
 
-    this.rows.playlists.push({
-      key: MAIN_PLAYLIST_KEY,
-      source: "main",
-      spotifyPlaylistId: null,
-      spotifySnapshotId: null,
-      createdAt: snapshots[0].createdAt,
-    });
-
-    for (const { doc, createdAt } of snapshots) {
-      this.addListTracks(doc.data.tracklist ?? [], `main:${doc.id}`, createdAt.getTime());
-      this.addReset(MAIN_PLAYLIST_KEY, createdAt, null);
-    }
-
-    const latest = snapshots[snapshots.length - 1].doc.data.tracklist ?? [];
-    this.addPlaylistTracks(MAIN_PLAYLIST_KEY, latest);
+    // Snapshots are sorted, so each date keeps its latest reset.
+    const latestResetOn = new Map(
+      snapshots.map(({ createdAt }) => [
+        DateTime.fromJSDate(createdAt, { zone: EASTERN }).toISODate(),
+        createdAt,
+      ]),
+    );
 
     for (const doc of this.source.gameTracks) {
       // The server looks main games up by document ID, so a differing `date` field would serve a
@@ -187,10 +197,15 @@ class Transformer {
       const ref = { collection: "gameTracks", doc: doc.id, field: "createdAt" };
       let createdAt: Date | null;
       if (game.createdAt === undefined) {
-        createdAt = this.timestamp(parseEasternTimestamp, `${game.date} 00:00:00`, ref);
+        // A day's reset and its game were created in one request, so a game must not sort
+        // before its date's reset, or eligibility would treat its track as unplayed.
+        createdAt =
+          latestResetOn.get(game.date) ??
+          this.timestamp(parseEasternTimestamp, `${game.date} 00:00:00`, ref);
         this.report.fallbacks.push({
           table: "games",
-          reason: "createdAt missing; used game_date at 00:00 America/New_York",
+          reason:
+            "createdAt missing; used the latest main reset on game_date, else game_date at 00:00 America/New_York",
           ref: { playlist: MAIN_PLAYLIST_KEY, gameNumber: game.id },
         });
       } else {
@@ -216,7 +231,7 @@ class Transformer {
       createdAt,
     });
 
-    let updatedAt = createdAt;
+    let updatedAt: Date | null = createdAt;
     if (playlist.updatedAt === undefined) {
       this.report.fallbacks.push({
         table: "tracks",
@@ -224,9 +239,11 @@ class Transformer {
         ref: { playlist: playlistId },
       });
     } else {
-      updatedAt =
-        this.timestamp(parseEasternTimestamp, playlist.updatedAt, { ...ref, field: "updatedAt" }) ??
-        createdAt;
+      updatedAt = this.timestamp(parseEasternTimestamp, playlist.updatedAt, {
+        ...ref,
+        field: "updatedAt",
+      });
+      if (!updatedAt) return;
     }
 
     const tracklist = playlist.tracklist ?? [];
@@ -280,6 +297,7 @@ class Transformer {
       if (typeof entry.spotifyUri !== "string" || !SPOTIFY_ID.test(entry.spotifyUri)) return;
       const row: PlaylistTrackRow = { playlistKey, position, spotifyId: entry.spotifyUri };
       this.rows.playlistTracks.push(row);
+      if (entry.nullPreview === true) this.nullPreviewPositions.push(row);
     });
   }
 
@@ -403,6 +421,20 @@ class Transformer {
         drift("null_preview_partial", listEntries);
       }
     }
+
+    // Firestore flags nullPreview per entry, but preview_unavailable is per track, so a flagged
+    // position whose track is playable elsewhere becomes pickable in Postgres.
+    const unavailable = new Set(
+      this.rows.tracks.filter((t) => t.previewUnavailable).map((t) => t.spotifyId),
+    );
+    for (const { playlistKey, position, spotifyId } of this.nullPreviewPositions) {
+      if (unavailable.has(spotifyId)) continue;
+      this.report.drift.push({
+        kind: "null_preview_position_playable",
+        spotifyId,
+        sources: [`${playlistKey} position ${position}`],
+      });
+    }
   }
 
   private users() {
@@ -459,7 +491,7 @@ class Transformer {
       }
 
       let ipAddress = session.metadata?.ipAddress ?? null;
-      if (ipAddress !== null && isIP(ipAddress) === 0) {
+      if (ipAddress !== null && !isInetAddress(ipAddress)) {
         ipAddress = null;
         this.report.fallbacks.push({
           table: "sessions",
@@ -487,19 +519,25 @@ class Transformer {
     const playlistKeys = new Set(this.rows.playlists.map((p) => p.key));
 
     for (const doc of this.source.users) {
-      if (!userSubs.has(doc.id) || !doc.data.data) continue;
+      if (!doc.data.data) continue;
       const userSub = doc.id;
+      const userKept = userSubs.has(userSub);
       const { main = [], custom = {} } = doc.data.data;
       const groups: [PlaylistKey, typeof main][] = [
         [MAIN_PLAYLIST_KEY, main],
         ...Object.entries(custom),
       ];
-      const seen = new Set<string>();
+      const kept = new Map<string, { row: GamePlayRow; ref: IssueRef }>();
 
       for (const [playlistKey, results] of groups) {
-        for (const result of results ?? []) {
+        for (const [index, result] of (results ?? []).entries()) {
           const key = gameKey(playlistKey, result.id);
-          const ref = { userSub, playlist: playlistKey, gameNumber: result.id };
+          // The index tells validation which of several results for one game was dropped.
+          const ref = { userSub, playlist: playlistKey, gameNumber: result.id, index };
+          if (!userKept) {
+            this.drop("gamePlays", "user dropped", ref);
+            continue;
+          }
           if (!playlistKeys.has(playlistKey)) {
             this.drop("gamePlays", "unknown playlist", ref);
             continue;
@@ -508,11 +546,6 @@ class Transformer {
             this.drop("gamePlays", "unknown game number", ref);
             continue;
           }
-          if (seen.has(key)) {
-            this.drop("gamePlays", "duplicate result", ref);
-            continue;
-          }
-          seen.add(key);
           const row: GamePlayRow = {
             userSub,
             playlistKey,
@@ -522,15 +555,26 @@ class Transformer {
             hasFinished: result.hasFinished,
             guessList: result.guessList,
           };
-          this.rows.gamePlays.push(row);
+          const previous = kept.get(key);
+          if (!previous) {
+            kept.set(key, { row, ref });
+          } else if (!previous.row.hasFinished && row.hasFinished) {
+            // The same rule as the live merge: finished beats unfinished, otherwise the first wins.
+            this.drop("gamePlays", "duplicate result", previous.ref);
+            kept.set(key, { row, ref });
+          } else {
+            this.drop("gamePlays", "duplicate result", ref);
+          }
         }
       }
+      this.rows.gamePlays.push(...[...kept.values()].map(({ row }) => row));
     }
   }
 }
 
-function gameKey(playlistKey: PlaylistKey, gameNumber: number): string {
-  return `${playlistKey}#${gameNumber}`;
+// Node accepts an IPv6 zone ID such as fe80::1%eth0, but Postgres inet rejects any.
+function isInetAddress(ip: string): boolean {
+  return isIP(ip) !== 0 && !ip.includes("%");
 }
 
 function unique<T>(values: T[]): T[] {

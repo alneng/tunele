@@ -77,5 +77,11 @@ export function formatValidation(result: ValidationResult): string {
     lines.push(`  Allowed eligibility exceptions (${result.allowedExceptions.length})`);
     for (const e of result.allowedExceptions) lines.push(`    ${formatRef(e)}`);
   }
+  if (result.playableDespiteNullPreview.length > 0) {
+    lines.push(
+      `  Playable despite a Firestore nullPreview flag (${result.playableDespiteNullPreview.length})`,
+    );
+    for (const e of result.playableDespiteNullPreview) lines.push(`    ${formatRef(e)}`);
+  }
   return [`Validation: ${result.ok ? "passed" : "FAILED"}`, ...lines].join("\n");
 }

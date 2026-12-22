@@ -3,7 +3,14 @@ import {
   spotifyIdFromUrl,
   transform,
 } from "../scripts/migrate-firestore/transform";
-import type { DriftKind, FirestoreExport } from "../scripts/migrate-firestore/types";
+import {
+  gameKey,
+  type DriftKind,
+  type FirestoreExport,
+  type FatalIssue,
+  type RowIssue,
+} from "../scripts/migrate-firestore/types";
+import { normalizeIp } from "../scripts/migrate-firestore/validate";
 import type { GameResult } from "@/types/game.types";
 import {
   NOW,
@@ -63,6 +70,38 @@ describe("migrate-firestore transform", () => {
     expect(rows.gamePlays).toEqual([]);
   });
 
+  it("lists every result of a user dropped for a missing email as a dropped play", () => {
+    const { rows, report } = transform(
+      sourceOf({
+        users: [
+          user("sub-noemail", {
+            email: undefined,
+            data: { main: [result(1)], custom: { plKnown: [result(2)] } },
+          }),
+        ],
+        gameTracks: [mainGame(game("m1", 1, "2024-03-01", { createdAt: "2024-03-01 08:00:00" }))],
+        customPlaylists: [customPlaylist("plKnown", { gameTracks: [game("c2", 2, "2024-05-01")] })],
+      }),
+      NOW,
+    );
+
+    expect(rows.users).toEqual([]);
+    expect(rows.gamePlays).toEqual([]);
+    expect(report.dropped).toEqual([
+      { table: "users", reason: "missing email", ref: { googleSub: "sub-noemail" } },
+      {
+        table: "gamePlays",
+        reason: "user dropped",
+        ref: { userSub: "sub-noemail", playlist: "main", gameNumber: 1, index: 0 },
+      },
+      {
+        table: "gamePlays",
+        reason: "user dropped",
+        ref: { userSub: "sub-noemail", playlist: "plKnown", gameNumber: 2, index: 0 },
+      },
+    ]);
+  });
+
   it("keeps only unexpired sessions of known users and reports the drops without personal data", () => {
     const { rows, report } = transform(
       sourceOf({
@@ -109,6 +148,33 @@ describe("migrate-firestore transform", () => {
     ]) {
       expect(printed).not.toContain(secret);
     }
+  });
+
+  it.each([
+    ["an IPv6 address with a zone ID", "fe80::1%eth0"],
+    ["text that is no IP", "not-an-ip"],
+  ])("stores %s as a NULL session IP and records the fallback", (_label, ipAddress) => {
+    const { rows, report } = transform(
+      sourceOf({
+        users: [user("sub-a")],
+        sessions: [session(SESSION_A, { metadata: { ipAddress } })],
+      }),
+      NOW,
+    );
+
+    expect(rows.sessions).toEqual([expect.objectContaining({ ipAddress: null })]);
+    expect(report.fallbacks).toEqual([
+      { table: "sessions", reason: "ip_address is not a valid IP; stored as NULL" },
+    ]);
+  });
+
+  it.each([
+    ["an IPv4 address", "203.0.113.7", "203.0.113.7"],
+    ["an expanded IPv6 address", "2001:DB8:0:0::7", "[2001:db8::7]"],
+    ["an IPv6 zone ID", "fe80::1%eth0", "fe80::1%eth0"],
+    ["no address", null, null],
+  ])("normalizes %s for comparison without throwing", (_label, ip, expected) => {
+    expect(normalizeIp(ip)).toBe(expected);
   });
 
   it("creates the main playlist at its earliest snapshot and custom playlists at their Eastern createdAt", () => {
@@ -166,6 +232,44 @@ describe("migrate-firestore transform", () => {
     );
 
     expect(rows.games[0].createdAt.toISOString()).toBe(utc);
+  });
+
+  it.each([
+    ["the latest reset on its date", "2024-06-02", "2024-06-02T04:00:05.000Z"],
+    ["00:00 Eastern on a date without a reset", "2024-06-03", "2024-06-03T04:00:00.000Z"],
+  ])("dates a main game without createdAt at %s", (_label, date, utc) => {
+    const { rows, report } = transform(
+      sourceOf({
+        allTracks: [
+          mainSnapshot("2024-06-02 00:00:03", [entry("a")]),
+          mainSnapshot("2024-06-02 00:00:05", [entry("a")]),
+          mainSnapshot("2024-06-01 23:59:59", [entry("a")]),
+        ],
+        gameTracks: [mainGame(game("a", 1, date))],
+      }),
+      NOW,
+    );
+
+    expect(rows.games[0].createdAt.toISOString()).toBe(utc);
+    expect(report.fallbacks).toEqual([
+      expect.objectContaining({ table: "games", ref: { playlist: "main", gameNumber: 1 } }),
+    ]);
+    expect(report.fatal).toEqual([]);
+  });
+
+  it("reports the main games' own fatal issues when there is no main tracklist", () => {
+    const { report } = transform(
+      sourceOf({
+        allTracks: [],
+        gameTracks: [mainGame(game("a", 1, "2024-03-01", { trackPreview: null }))],
+      }),
+      NOW,
+    );
+
+    expect(report.fatal).toEqual([
+      { kind: "no_main_tracklist", ref: { collection: "allTracks" } },
+      { kind: "missing_game_preview", ref: { playlist: "main", gameNumber: 1 } },
+    ]);
   });
 
   it("rejects a malformed Eastern timestamp", () => {
@@ -262,9 +366,14 @@ describe("migrate-firestore transform", () => {
       NOW,
     );
 
-    const byKey = new Map(rows.games.map((g) => [`${g.playlistKey}#${g.gameNumber}`, g]));
-    expect([...byKey.keys()]).toEqual(["main#1", "main#4", "plGames#1", "plGames#2"]);
-    expect(byKey.get("main#4")).toEqual({
+    const byKey = new Map(rows.games.map((g) => [gameKey(g.playlistKey, g.gameNumber), g]));
+    expect([...byKey.keys()]).toEqual([
+      gameKey("main", 1),
+      gameKey("main", 4),
+      gameKey("plGames", 1),
+      gameKey("plGames", 2),
+    ]);
+    expect(byKey.get(gameKey("main", 4))).toEqual({
       playlistKey: "main",
       gameNumber: 4,
       gameDate: "2024-03-04",
@@ -273,10 +382,12 @@ describe("migrate-firestore transform", () => {
       stats: [2, 0, 0, 5, 0, 0, 1],
       createdAt: new Date("2024-03-04T12:00:00.000Z"),
     });
-    expect(byKey.get("plGames#1")?.createdAt).toEqual(new Date("2024-05-01T00:00:00.000Z"));
+    expect(byKey.get(gameKey("plGames", 1))?.createdAt).toEqual(
+      new Date("2024-05-01T00:00:00.000Z"),
+    );
 
     const resetAt = rows.playlistResets.find((r) => r.playlistKey === "plGames")?.resetAt;
-    expect(byKey.get("plGames#2")?.createdAt.getTime()).toBe(resetAt?.getTime());
+    expect(byKey.get(gameKey("plGames", 2))?.createdAt.getTime()).toBe(resetAt?.getTime());
   });
 
   it.each([
@@ -455,7 +566,7 @@ describe("migrate-firestore transform", () => {
         song: "Song t",
         preview: null,
         unavailable: false,
-        drift: ["null_preview_partial"],
+        drift: ["null_preview_partial", "null_preview_position_playable"],
       },
     ],
     [
@@ -472,7 +583,7 @@ describe("migrate-firestore transform", () => {
         song: "Song t",
         preview: previewUrl("t-game"),
         unavailable: false,
-        drift: ["preview_missing"],
+        drift: ["preview_missing", "null_preview_position_playable"],
       },
     ],
   ];
@@ -490,6 +601,26 @@ describe("migrate-firestore transform", () => {
     ]);
     expect(report.drift.map((d) => d.kind).sort()).toEqual([...c.drift].sort());
     expect(report.fatal).toEqual([]);
+  });
+
+  it("reports each nullPreview position whose track Postgres can still pick", () => {
+    const flagged = { trackPreview: null, nullPreview: true };
+    const { report } = transform(
+      sourceOf({
+        allTracks: [mainSnapshot("2024-01-01 00:00:00", [entry("a"), entry("b", flagged)])],
+        customPlaylists: [
+          customPlaylist("plA", {
+            tracklist: [entry("b", flagged), entry("b"), entry("c", flagged)],
+          }),
+        ],
+      }),
+      NOW,
+    );
+
+    expect(report.drift.filter((d) => d.kind === "null_preview_position_playable")).toEqual([
+      { kind: "null_preview_position_playable", spotifyId: sid("b"), sources: ["main position 1"] },
+      { kind: "null_preview_position_playable", spotifyId: sid("b"), sources: ["plA position 0"] },
+    ]);
   });
 
   it("resolves user results to games by playlist and number and drops the unmatched", () => {
@@ -517,14 +648,180 @@ describe("migrate-firestore transform", () => {
       {
         table: "gamePlays",
         reason: "unknown game number",
-        ref: { userSub: "sub-a", playlist: "main", gameNumber: 2 },
+        ref: { userSub: "sub-a", playlist: "main", gameNumber: 2, index: 1 },
       },
       {
         table: "gamePlays",
         reason: "unknown playlist",
-        ref: { userSub: "sub-a", playlist: "plUnknown", gameNumber: 1 },
+        ref: { userSub: "sub-a", playlist: "plUnknown", gameNumber: 1, index: 0 },
       },
     ]);
+  });
+
+  it.each([
+    ["a finished result over an earlier unfinished one", [false, true, true], 1, [0, 2]],
+    ["the first of two finished results", [true, true], 0, [1]],
+    ["the first of two unfinished results", [false, false], 0, [1]],
+  ])("keeps %s for one game", (_label, finished, keptIndex, droppedIndexes) => {
+    const results = finished.map((hasFinished, score) => ({ ...result(1), score, hasFinished }));
+    const { rows, report } = transform(
+      sourceOf({
+        users: [user("sub-a", { data: { main: results, custom: {} } })],
+        gameTracks: [mainGame(game("m1", 1, "2024-03-01", { createdAt: "2024-03-01 08:00:00" }))],
+      }),
+      NOW,
+    );
+
+    expect(rows.gamePlays).toEqual([
+      { userSub: "sub-a", playlistKey: "main", gameNumber: 1, ...omitId(results[keptIndex]) },
+    ]);
+    expect(report.dropped).toEqual(
+      droppedIndexes.map((index) => ({
+        table: "gamePlays",
+        reason: "duplicate result",
+        ref: { userSub: "sub-a", playlist: "main", gameNumber: 1, index },
+      })),
+    );
+  });
+
+  type IssueCase = {
+    case: string;
+    source: Partial<FirestoreExport>;
+    fatal?: FatalIssue[];
+    dropped?: RowIssue[];
+    fallbacks?: RowIssue[];
+  };
+  const inPlaylist = (overrides: Parameters<typeof customPlaylist>[1]) => ({
+    customPlaylists: [customPlaylist("plA", overrides)],
+  });
+  const issueCases: IssueCase[] = [
+    {
+      case: "an entry whose URL names another ID",
+      source: inPlaylist({ tracklist: [entry("t", { externalUrl: trackUrl(sid("u")) })] }),
+      fatal: [
+        {
+          kind: "url_id_mismatch",
+          ref: { source: "custom:plA", position: 0, spotifyId: sid("t") },
+        },
+      ],
+    },
+    {
+      case: "an entry with a malformed Spotify ID",
+      source: inPlaylist({ tracklist: [entry("t", { spotifyUri: "short" })] }),
+      fatal: [
+        { kind: "invalid_spotify_id", ref: { source: "custom:plA", position: 0, value: "short" } },
+      ],
+    },
+    {
+      case: "a game URL without a Spotify ID",
+      source: inPlaylist({
+        gameTracks: [game("g", 1, "2024-05-01", { externalUrl: "https://example.com/g" })],
+      }),
+      fatal: [
+        {
+          kind: "unparseable_url",
+          ref: { playlist: "plA", gameNumber: 1, url: "https://example.com/g" },
+        },
+      ],
+    },
+    {
+      case: "a custom game without a preview",
+      source: inPlaylist({ gameTracks: [game("g", 1, "2024-05-01", { trackPreview: null })] }),
+      fatal: [{ kind: "missing_game_preview", ref: { playlist: "plA", gameNumber: 1 } }],
+    },
+    {
+      case: "an unparseable custom createdAt",
+      source: inPlaylist({ createdAt: "yesterday" }),
+      fatal: [
+        {
+          kind: "invalid_timestamp",
+          ref: {
+            collection: "customPlaylists",
+            doc: "plA",
+            field: "createdAt",
+            value: "yesterday",
+          },
+        },
+      ],
+    },
+    {
+      case: "an unparseable custom updatedAt",
+      source: inPlaylist({ updatedAt: "later" }),
+      fatal: [
+        {
+          kind: "invalid_timestamp",
+          ref: { collection: "customPlaylists", doc: "plA", field: "updatedAt", value: "later" },
+        },
+      ],
+    },
+    {
+      case: "two games with one number",
+      source: inPlaylist({
+        gameTracks: [game("a", 1, "2024-05-01"), game("b", 1, "2024-05-02")],
+      }),
+      fatal: [{ kind: "duplicate_game_number", ref: { playlist: "plA", gameNumber: 1 } }],
+    },
+    {
+      case: "two games on one date",
+      source: inPlaylist({
+        gameTracks: [game("a", 1, "2024-05-01"), game("b", 2, "2024-05-01")],
+      }),
+      fatal: [
+        {
+          kind: "duplicate_game_date",
+          ref: { playlist: "plA", gameNumber: 2, gameDate: "2024-05-01" },
+        },
+      ],
+    },
+    {
+      case: "a main game whose date differs from its document ID",
+      source: {
+        gameTracks: [
+          {
+            id: "2024-03-02",
+            data: game("a", 1, "2024-03-01", { createdAt: "2024-03-01 08:00:00" }),
+          },
+        ],
+      },
+      fatal: [{ kind: "game_date_mismatch", ref: { playlist: "main", gameNumber: 1 } }],
+    },
+    {
+      case: "two resets on one date",
+      source: inPlaylist({ resetHistory: [{ resetAt: "2024-05-02" }, { resetAt: "2024-05-02" }] }),
+      dropped: [
+        {
+          table: "playlistResets",
+          reason: "duplicate reset_at",
+          ref: { playlist: "plA", resetAt: "2024-05-02T00:00:00.000Z" },
+        },
+      ],
+    },
+    {
+      case: "a session ID that is not a UUID",
+      source: { users: [user("sub-a")], sessions: [session("not-a-uuid")] },
+      dropped: [
+        { table: "sessions", reason: "session id is not a UUID", ref: { userSub: "sub-a" } },
+      ],
+    },
+    {
+      case: "a custom playlist without updatedAt",
+      source: inPlaylist({ updatedAt: undefined }),
+      fallbacks: [
+        {
+          table: "tracks",
+          reason: "updatedAt missing; ranked the playlist by createdAt",
+          ref: { playlist: "plA" },
+        },
+      ],
+    },
+  ];
+
+  it.each(issueCases)("reports $case", ({ source, fatal = [], dropped = [], fallbacks = [] }) => {
+    const { report } = transform(sourceOf(source), NOW);
+
+    expect(report.fatal).toEqual(fatal);
+    expect(report.dropped).toEqual(dropped);
+    expect(report.fallbacks).toEqual(fallbacks);
   });
 
   it("flags one Spotify ID with two different external URLs as fatal", () => {

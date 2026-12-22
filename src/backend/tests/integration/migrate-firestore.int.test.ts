@@ -1,4 +1,6 @@
 import { sql } from "drizzle-orm";
+import { eligiblePositionsQuery } from "@/db/repos/playlists.repo";
+import { playlists } from "@/db/schema";
 import type { CliDeps } from "../../scripts/migrate-firestore/cli";
 import { run } from "../../scripts/migrate-firestore/cli";
 import { load } from "../../scripts/migrate-firestore/load";
@@ -14,7 +16,11 @@ import {
   backfillSource,
   customPlaylist,
   entry,
+  game,
+  mainGame,
+  mainSnapshot,
   sid,
+  sourceOf,
 } from "@test/fixtures/migrate-firestore.fixtures";
 
 async function dump() {
@@ -47,7 +53,107 @@ describe("migrate-firestore load and validate", () => {
       ok: true,
       failures: [],
       allowedExceptions: [{ playlist: "plDup", position: 2, spotifyId: sid("x") }],
+      playableDespiteNullPreview: [],
     });
+  });
+
+  it("counts a main game without createdAt as played after its own day's reset", async () => {
+    const source = sourceOf({
+      allTracks: [
+        mainSnapshot("2024-06-02 00:00:03", [entry("a"), entry("b", { playedBefore: true })]),
+      ],
+      gameTracks: [mainGame(game("b", 1, "2024-06-02"))],
+    });
+
+    const { result, validation } = await loadAndValidate(source);
+
+    expect(result.rows.games[0].createdAt.getTime()).toBeGreaterThanOrEqual(
+      result.rows.playlistResets[0].resetAt.getTime(),
+    );
+    const [{ id }] = await getTestDb().select({ id: playlists.id }).from(playlists);
+    expect((await eligiblePositionsQuery(getTestDb(), id)).map((p) => p.position)).toEqual([0]);
+    expect(validation.ok).toBe(true);
+  });
+
+  it("treats a Firestore entry without playedBefore as unplayed", async () => {
+    const legacy = entry("a");
+    delete (legacy as Partial<typeof legacy>).playedBefore;
+
+    const { validation } = await loadAndValidate(
+      sourceOf({ customPlaylists: [customPlaylist("plLegacy", { tracklist: [legacy] })] }),
+    );
+
+    expect(validation).toEqual({
+      ok: true,
+      failures: [],
+      allowedExceptions: [],
+      playableDespiteNullPreview: [],
+    });
+  });
+
+  it.each([
+    {
+      allow: true,
+      ok: true,
+      failures: [],
+      playable: [{ playlist: "plNull", position: 0, spotifyId: sid("m3") }],
+    },
+    {
+      allow: false,
+      ok: false,
+      failures: [
+        {
+          check: "eligibility",
+          ref: { playlist: "plNull", position: 0, spotifyId: sid("m3") },
+          problem: "eligible in Postgres only",
+        },
+      ],
+      playable: [],
+    },
+  ])(
+    "classes a nullPreview position whose track has a preview elsewhere (allowed: $allow)",
+    async ({ allow, ok, failures, playable }) => {
+      const source = backfillSource();
+      source.customPlaylists.push(
+        customPlaylist("plNull", {
+          tracklist: [entry("m3", { trackPreview: null, nullPreview: true })],
+        }),
+      );
+      const result = transform(source, NOW);
+      await load(getTestDb(), result.rows);
+
+      const validation = await validate(getTestDb(), source, result, {
+        allowPlayableDespiteNullPreview: allow,
+      });
+
+      expect(validation).toEqual({
+        ok,
+        failures,
+        allowedExceptions: [{ playlist: "plDup", position: 2, spotifyId: sid("x") }],
+        playableDespiteNullPreview: playable,
+      });
+    },
+  );
+
+  it("fails the row count when the transform skips a document without recording a drop", async () => {
+    const source = backfillSource();
+    const { rows, report } = transform(source, NOW);
+    const result = {
+      rows: { ...rows, sessions: rows.sessions.slice(1) },
+      report: { ...report, counts: { ...report.counts, sessions: rows.sessions.length - 1 } },
+    };
+    await load(getTestDb(), result.rows);
+
+    const validation = await validate(getTestDb(), source, result);
+
+    expect(validation.failures).toEqual([
+      {
+        check: "rowCounts",
+        table: "sessions",
+        ref: { table: "sessions" },
+        problem: "expected 2, found 1",
+      },
+    ]);
   });
 
   it("truncates, restarts identities and reproduces every table exactly on a second load", async () => {
@@ -202,6 +308,7 @@ describe("migrate-firestore CLI", () => {
   const argv = ["--archive", "/outside/export.json", "--confirm", "db.test"];
 
   // A position marked nullPreview whose track has a preview elsewhere stays pickable in Postgres.
+  // m3 has a preview in the main list, so Postgres can pick this position despite the flag.
   function withPartialNullPreview(): FirestoreExport {
     const source = backfillSource();
     source.customPlaylists.push(
@@ -211,6 +318,24 @@ describe("migrate-firestore CLI", () => {
     );
     return source;
   }
+
+  // Firestore calls the position played, but no game in that playlist used the track.
+  function withPlayedFlagButNoGame(): FirestoreExport {
+    const source = backfillSource();
+    source.customPlaylists.push(
+      customPlaylist("plNull", { tracklist: [entry("m3", { playedBefore: true })] }),
+    );
+    return source;
+  }
+
+  it("commits a position Postgres can pick despite a nullPreview flag, and lists it", async () => {
+    const { cliDeps, output } = deps(withPartialNullPreview());
+
+    expect(await run(argv, cliDeps)).toBe(0);
+
+    expect(output()).toContain("Playable despite a Firestore nullPreview flag (1)");
+    expect(output()).toContain(`playlist=plNull position=0 spotifyId=${sid("m3")}`);
+  });
 
   it("loads, validates and commits, printing counts but no personal data", async () => {
     const { cliDeps, output, close } = deps(backfillSource());
@@ -240,7 +365,7 @@ describe("migrate-firestore CLI", () => {
   it("rolls back a run that fails validation and exits 1, keeping the previous load", async () => {
     await loadAndValidate(backfillSource());
     const before = await dump();
-    const { cliDeps, output, close } = deps(withPartialNullPreview());
+    const { cliDeps, output, close } = deps(withPlayedFlagButNoGame());
 
     expect(await run(argv, cliDeps)).toBe(1);
 

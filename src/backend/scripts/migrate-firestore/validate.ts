@@ -17,11 +17,10 @@ import {
 } from "@/db/schema";
 import { savedGameDataTransformer } from "@/transformers/user-data.transformers";
 import type { GameResult, SavedGameData } from "@/types/game.types";
-import { gameKey } from "./load";
 import { parseEasternTimestamp, spotifyIdFromUrl } from "./transform";
 import {
   MAIN_PLAYLIST_KEY,
-  type DroppedRow,
+  type RowIssue,
   type FirestoreExport,
   type IssueRef,
   type PlaylistKey,
@@ -31,12 +30,12 @@ import {
   type TransformResult,
 } from "./types";
 
-export type CheckName = "rowCounts" | "content" | "userApi" | "eligibility" | "games";
+type CheckName = "rowCounts" | "content" | "userApi" | "eligibility" | "games";
 
 export const CHECKS: CheckName[] = ["rowCounts", "content", "userApi", "eligibility", "games"];
 
 /** One mismatch. `ref` holds natural keys only; `fields` names what differs, never the values. */
-export type ValidationFailure = {
+type ValidationFailure = {
   check: CheckName;
   table?: TableName;
   ref: IssueRef;
@@ -48,12 +47,23 @@ export type ValidationFailure = {
  * A position Firestore offers but Postgres does not, because Postgres tracks plays per track and
  * the same track was played at another position of the list.
  */
-export type EligibilityException = { playlist: PlaylistKey; position: number; spotifyId: string };
+type EligibilityException = { playlist: PlaylistKey; position: number; spotifyId: string };
+
+/**
+ * Whether a position Firestore flags nullPreview, but whose track Postgres can pick, passes
+ * validation. Postgres marks a preview unavailable per track, and a picked track without a preview
+ * is scraped again and marked then if it truly has none.
+ */
+const ALLOW_PLAYABLE_DESPITE_NULL_PREVIEW = true;
+
+type ValidateOptions = { allowPlayableDespiteNullPreview?: boolean };
 
 export type ValidationResult = {
   ok: boolean;
   failures: ValidationFailure[];
   allowedExceptions: EligibilityException[];
+  /** Positions Postgres offers although Firestore flags them nullPreview, when allowed. */
+  playableDespiteNullPreview: EligibilityException[];
 };
 
 const TABLES = {
@@ -75,9 +85,9 @@ export function sessionRef(sessionId: string): string {
 }
 
 // Postgres prints inet in its own canonical form, so compare IPv6 addresses after the same
-// normalization on both sides.
-function normalizeIp(ip: string | null): string | null {
-  if (ip === null || isIP(ip) !== 6) return ip;
+// normalization on both sides. URL rejects a zone ID, which Postgres never holds, so leave one as is.
+export function normalizeIp(ip: string | null): string | null {
+  if (ip === null || isIP(ip) !== 6 || ip.includes("%")) return ip;
   return new URL(`http://[${ip}]`).hostname;
 }
 
@@ -117,11 +127,49 @@ function compareRows(
   return failures;
 }
 
-async function checkRowCounts(db: DbExecutor, result: TransformResult) {
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+
+/**
+ * Row counts derived from the source documents, not from the transform's rows, so a transform
+ * that skips a document without recording the drop fails this check.
+ */
+function expectedCounts(source: FirestoreExport, dropped: RowIssue[]): Record<TableName, number> {
+  const custom = source.customPlaylists.map((doc) => doc.data);
+  const games = [
+    ...source.gameTracks.map((doc) => doc.data),
+    ...custom.flatMap((p) => p.gameTracks ?? []),
+  ];
+  const trackIds = new Set<unknown>([
+    ...[...source.allTracks.map((doc) => doc.data), ...custom].flatMap((list) =>
+      (list.tracklist ?? []).map((t) => t.spotifyUri),
+    ),
+    ...games.map((g) => spotifyIdFromUrl(g.externalUrl)),
+  ]);
+  const results = source.users.flatMap(({ data }) =>
+    [data.data?.main, ...Object.values(data.data?.custom ?? {})].map((r) => r?.length ?? 0),
+  );
+
+  const fromSource: Record<TableName, number> = {
+    users: source.users.length,
+    sessions: source.sessions.length,
+    tracks: trackIds.size,
+    playlists: 1 + custom.length,
+    playlistTracks:
+      latestMainTracklist(source).length + sum(custom.map((p) => p.tracklist?.length ?? 0)),
+    playlistResets: source.allTracks.length + sum(custom.map((p) => p.resetHistory?.length ?? 0)),
+    games: games.length,
+    gamePlays: sum(results),
+  };
+  for (const d of dropped) fromSource[d.table] -= 1;
+  return fromSource;
+}
+
+async function checkRowCounts(db: DbExecutor, source: FirestoreExport, result: TransformResult) {
   const failures: ValidationFailure[] = [];
+  const counts = expectedCounts(source, result.report.dropped);
   for (const [table, pgTable] of Object.entries(TABLES) as [TableName, PgTable][]) {
     const [{ n }] = await db.select({ n: count() }).from(pgTable);
-    const expected = result.report.counts[table];
+    const expected = counts[table];
     if (n !== expected) {
       failures.push({
         check: "rowCounts",
@@ -275,40 +323,19 @@ async function checkContent(db: DbExecutor, result: TransformResult) {
   );
 }
 
-const DUPLICATE_RESULT = "duplicate result";
-
 /**
  * The saved data Firestore served this user, minus the results the transform dropped, in the
- * order the API returns. A duplicate result's first occurrence is the one the transform kept.
+ * order the API returns. Drops name a result by its index, so a kept duplicate is told apart.
  */
-export function expectedSavedData(
-  userSub: string,
-  user: RawUser,
-  dropped: DroppedRow[],
-): SavedGameData {
-  const drops = dropped.filter((d) => d.table === "gamePlays" && d.ref?.userSub === userSub);
-  const dropKey = (d: DroppedRow) => gameKey(String(d.ref?.playlist), Number(d.ref?.gameNumber));
-  const unmatched = new Set(drops.filter((d) => d.reason !== DUPLICATE_RESULT).map(dropKey));
-  const duplicates = new Map<string, number>();
-  for (const d of drops.filter((d) => d.reason === DUPLICATE_RESULT)) {
-    duplicates.set(dropKey(d), (duplicates.get(dropKey(d)) ?? 0) + 1);
-  }
-
-  const seen = new Set<string>();
+function expectedSavedData(userSub: string, user: RawUser, dropped: RowIssue[]): SavedGameData {
+  const at = (playlist: unknown, index: unknown) => JSON.stringify([playlist, index]);
+  const drops = new Set(
+    dropped
+      .filter((d) => d.table === "gamePlays" && d.ref?.userSub === userSub)
+      .map((d) => at(d.ref?.playlist, d.ref?.index)),
+  );
   const kept = (playlist: PlaylistKey, results: GameResult[]) =>
-    results
-      .filter((r) => {
-        const key = gameKey(playlist, r.id);
-        if (unmatched.has(key)) return false;
-        const pending = duplicates.get(key) ?? 0;
-        if (seen.has(key) && pending > 0) {
-          duplicates.set(key, pending - 1);
-          return false;
-        }
-        seen.add(key);
-        return true;
-      })
-      .sort((a, b) => a.id - b.id);
+    results.filter((_, index) => !drops.has(at(playlist, index))).sort((a, b) => a.id - b.id);
 
   const blob = user.data ?? { main: [], custom: {} };
   const data: SavedGameData = { main: kept(MAIN_PLAYLIST_KEY, blob.main ?? []), custom: {} };
@@ -362,9 +389,11 @@ async function checkEligibility(
   db: DbExecutor,
   source: FirestoreExport,
   result: TransformResult,
-): Promise<{ failures: ValidationFailure[]; allowed: EligibilityException[] }> {
+  allowPlayableDespiteNullPreview: boolean,
+) {
   const failures: ValidationFailure[] = [];
   const allowed: EligibilityException[] = [];
+  const playableDespiteNullPreview: EligibilityException[] = [];
   const ids = new Map(
     (await db.select({ key: playlistKey, id: playlists.id }).from(playlists)).map((p) => [
       p.key,
@@ -384,29 +413,33 @@ async function checkEligibility(
     const tracklist =
       key === MAIN_PLAYLIST_KEY ? latestMainTracklist(source) : (customTracklists.get(key) ?? []);
     const inPostgres = new Set((await eligiblePositionsQuery(db, id)).map((p) => p.position));
+    // Truthiness as in the game code, which treats a missing flag as unset.
     const inFirestore = new Set(
-      tracklist.flatMap((t, position) =>
-        t.playedBefore === false && t.nullPreview !== true ? [position] : [],
-      ),
+      tracklist.flatMap((t, position) => (!t.playedBefore && !t.nullPreview ? [position] : [])),
     );
 
     const positions = [...new Set([...inPostgres, ...inFirestore])].sort((a, b) => a - b);
     for (const position of positions) {
       if (inPostgres.has(position) === inFirestore.has(position)) continue;
-      const spotifyId = tracklist[position]?.spotifyUri ?? "";
+      const entry = tracklist[position];
+      const spotifyId = entry?.spotifyUri ?? "";
       const ref = { playlist: key, position, spotifyId };
       if (inPostgres.has(position)) {
-        failures.push({ check: "eligibility", ref, problem: "eligible in Postgres only" });
+        if (allowPlayableDespiteNullPreview && !entry?.playedBefore && entry?.nullPreview) {
+          playableDespiteNullPreview.push(ref);
+        } else {
+          failures.push({ check: "eligibility", ref, problem: "eligible in Postgres only" });
+        }
         continue;
       }
       const playedElsewhere = tracklist.some(
-        (t, other) => other !== position && t.spotifyUri === spotifyId && t.playedBefore === true,
+        (t, other) => other !== position && t.spotifyUri === spotifyId && !!t.playedBefore,
       );
       if (playedElsewhere) allowed.push(ref);
       else failures.push({ check: "eligibility", ref, problem: "eligible in Firestore only" });
     }
   }
-  return { failures, allowed };
+  return { failures, allowed, playableDespiteNullPreview };
 }
 
 async function checkGames(db: DbExecutor, source: FirestoreExport) {
@@ -455,13 +488,19 @@ export async function validate(
   db: DbExecutor,
   source: FirestoreExport,
   result: TransformResult,
+  { allowPlayableDespiteNullPreview = ALLOW_PLAYABLE_DESPITE_NULL_PREVIEW }: ValidateOptions = {},
 ): Promise<ValidationResult> {
   const failures = [
-    ...(await checkRowCounts(db, result)),
+    ...(await checkRowCounts(db, source, result)),
     ...(await checkContent(db, result)),
     ...(await checkUserApi(db, source, result)),
   ];
-  const eligibility = await checkEligibility(db, source, result);
+  const eligibility = await checkEligibility(db, source, result, allowPlayableDespiteNullPreview);
   failures.push(...eligibility.failures, ...(await checkGames(db, source)));
-  return { ok: failures.length === 0, failures, allowedExceptions: eligibility.allowed };
+  return {
+    ok: failures.length === 0,
+    failures,
+    allowedExceptions: eligibility.allowed,
+    playableDespiteNullPreview: eligibility.playableDespiteNullPreview,
+  };
 }

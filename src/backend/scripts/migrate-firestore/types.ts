@@ -56,12 +56,16 @@ export const MAIN_PLAYLIST_KEY = "main";
 /** `"main"` or a Spotify playlist ID. */
 export type PlaylistKey = string;
 
+export function gameKey(playlistKey: PlaylistKey, gameNumber: number): string {
+  return `${playlistKey}#${gameNumber}`;
+}
+
 type Insert<T extends { $inferInsert: unknown }> = Required<T["$inferInsert"]>;
 
 export type UserRow = Insert<typeof users>;
 export type SessionRow = Insert<typeof sessions>;
 export type TrackRow = Omit<Insert<typeof tracks>, "id">;
-export type PlaylistRow = Omit<Insert<typeof playlists>, "id"> & { key: PlaylistKey };
+type PlaylistRow = Omit<Insert<typeof playlists>, "id"> & { key: PlaylistKey };
 export type PlaylistTrackRow = Omit<Insert<typeof playlistTracks>, "playlistId" | "trackId"> & {
   playlistKey: PlaylistKey;
   spotifyId: string;
@@ -92,19 +96,18 @@ export type TableName = keyof RowSets;
 
 export type IssueRef = Record<string, string | number>;
 
-export type DroppedRow = { table: TableName; reason: string; ref?: IssueRef };
-
-/** A row kept with a substitute value because its source field was missing or unusable. */
-export type Fallback = { table: TableName; reason: string; ref?: IssueRef };
+/** A row dropped, or kept with a substitute value because its source field was unusable. */
+export type RowIssue = { table: TableName; reason: string; ref?: IssueRef };
 
 export type DriftKind =
   | "metadata"
   | "preview_missing"
   | "preview_conflict"
-  | "null_preview_partial";
+  | "null_preview_partial"
+  | "null_preview_position_playable";
 export type DriftCase = { kind: DriftKind; spotifyId: string; sources: string[] };
 
-export type FatalKind =
+type FatalKind =
   | "spotify_id_url_conflict"
   | "url_id_mismatch"
   | "invalid_spotify_id"
@@ -120,10 +123,10 @@ export type FatalIssue = { kind: FatalKind; ref: IssueRef };
 export type TransformReport = {
   sourceCounts: Record<CollectionName, number>;
   counts: Record<TableName, number>;
-  dropped: DroppedRow[];
-  fallbacks: Fallback[];
+  dropped: RowIssue[];
+  fallbacks: RowIssue[];
   drift: DriftCase[];
-  /** Any entry here must fail validation; the load cannot be trusted. */
+  /** Any entry here stops the run before it loads: the source cannot be mapped faithfully. */
   fatal: FatalIssue[];
 };
 
