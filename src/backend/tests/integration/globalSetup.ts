@@ -17,13 +17,16 @@ export default async function globalSetup() {
   const url = container.getConnectionUri();
   const pool = new pg.Pool({ connectionString: url, max: 1 });
   try {
-    await migrate(drizzle(pool), { migrationsFolder });
+    try {
+      await migrate(drizzle(pool), { migrationsFolder });
+    } finally {
+      // Before the container stops: a dropped idle connection would crash setup and hide the error.
+      await pool.end();
+    }
   } catch (error) {
     // Jest skips global teardown when global setup throws.
     await container.stop();
     throw error;
-  } finally {
-    await pool.end();
   }
 
   // Workers inherit this process's env: the test config reads the URL, and the destructive
