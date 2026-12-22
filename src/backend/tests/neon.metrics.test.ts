@@ -118,6 +118,19 @@ describe("startNeonUsagePolling", () => {
     expect(await gaugeValue("tunele_neon_last_poll_success_timestamp_seconds")).toBe(firstSuccess);
   });
 
+  it("cancels the body of a failed response", async () => {
+    const cancel = jest.fn().mockResolvedValue(undefined);
+    fetchMock.mockResolvedValueOnce({
+      ...statusResponse(503),
+      body: { cancel },
+    } as unknown as Response);
+
+    stop = startNeonUsagePolling(CREDENTIALS);
+    await flush();
+
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
   it("warns at most once an hour and never logs the API key", async () => {
     // A client error that carries the request headers, the way axios errors do.
     const leakyError = Object.assign(new Error(`Request failed: Bearer ${API_KEY}`), {
