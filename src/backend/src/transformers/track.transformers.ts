@@ -1,5 +1,5 @@
 import type { GameWithTrack } from "@/db/repos/games.repo";
-import { FirebaseTrack, GameTrack, Track } from "@/types";
+import { GameTrack } from "@/types";
 
 /** Picks the API fields, so a cached value written with extra fields still returns the API shape. */
 export const gameTrackTransformer = (gameTrack: GameTrack): GameTrack => {
@@ -23,12 +23,4 @@ export const gameWithTrackTransformer = (game: GameWithTrack): GameTrack => {
     albumCover: game.albumCover,
     externalUrl: game.spotifyExternalUrl,
   };
-};
-
-export const tracksTransformer = (tracks: FirebaseTrack[]): Track[] => {
-  const tracklist: Track[] = tracks.map(({ song, artists }) => ({
-    song,
-    artists,
-  }));
-  return tracklist;
 };
