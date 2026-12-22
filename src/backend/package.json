@@ -7,7 +7,9 @@
   "scripts": {
     "dev": "docker compose -f ./docker/docker-compose.dev.yml up -d --wait && tsx watch -r tsconfig-paths/register -r dotenv/config src/index.ts",
     "dev:stop": "docker compose -f ./docker/docker-compose.dev.yml down",
-    "test": "cross-env NODE_ENV=test jest --selectProjects unit && cross-env NODE_ENV=test jest --selectProjects integration --runInBand",
+    "test": "yarn test:unit && yarn test:int",
+    "test:unit": "cross-env NODE_ENV=test jest --selectProjects unit",
+    "test:int": "cross-env NODE_ENV=test jest --selectProjects integration --runInBand",
     "test:watch": "cross-env NODE_ENV=test jest --selectProjects unit --watch",
     "lint": "eslint src drizzle.config.ts --ext ts --report-unused-disable-directives --max-warnings 0",
     "build": "tsup src/index.ts",
@@ -43,7 +45,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.21.0",
-    "@testcontainers/postgresql": "^11.14.0",
+    "@testcontainers/postgresql": "^12.2.3",
     "@types/cookie-parser": "^1.4.6",
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
@@ -59,7 +61,7 @@
     "eslint": "^9.21.0",
     "globals": "^16.0.0",
     "jest": "^29.7.0",
-    "testcontainers": "^11.14.0",
+    "testcontainers": "^12.2.3",
     "ts-jest": "^29.1.2",
     "tsconfig-paths": "^4.2.0",
     "tsup": "^8.3.6",

@@ -33,7 +33,6 @@ export function withTransaction<T>(fn: (txRepos: Repos) => Promise<T>): Promise<
   return db.transaction((tx) => fn(buildRepos(tx)));
 }
 
-/** Ends the pool's connections; for shutdown and test teardown. */
 export function closeDatabase(): Promise<void> {
   return pool.end();
 }

@@ -46,6 +46,12 @@ docker exec -it tunele-postgres-dev psql -U postgres
 
 Docker Desktop must be running on Windows, both for `yarn dev` and for the integration tests.
 
+To stop Redis and Postgres when you're done:
+
+```bash
+yarn dev:stop
+```
+
 ### Database migrations
 
 The Drizzle schema in `src/db/schema/` is the source of truth. drizzle-kit generates the SQL in `src/db/migrations/` from it.
@@ -60,16 +66,12 @@ CI fails a pull request whose schema and migrations disagree. Each migration mus
 
 `yarn workspace backend test` runs two Jest projects in sequence:
 
-- **unit** (`tests/**/*.test.ts`): no database; repositories are replaced with `mockRepos()` from `tests/helpers/mockRepos.ts`.
-- **integration** (`tests/**/*.int.test.ts`): starts one throwaway `postgres:18-alpine` container through Testcontainers, applies the migrations, and runs the files one at a time. Every table is truncated before each test. Docker must be running.
+| Project     | Files                                        | Script      | Database                                                                                                                                             |
+| ----------- | -------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| unit        | `tests/**/*.test.ts`, except `*.int.test.ts` | `test:unit` | None. Mock `@/db` with `mockRepos()` from `tests/helpers/mockRepos.ts`.                                                                              |
+| integration | `tests/**/*.int.test.ts`                     | `test:int`  | One throwaway `postgres:18-alpine` container, started through Testcontainers with the migrations applied. Every table is truncated before each test. |
 
-`yarn workspace backend test:watch` watches the unit project only.
-
-To stop Redis and Postgres when you're done:
-
-```bash
-yarn dev:stop
-```
+To run one file, pass its path to the project's script, for example `yarn workspace backend test:int tests/integration/schema.int.test.ts`. Integration files run one at a time because they share the database. Docker must be running for `test` and `test:int`. `yarn workspace backend test:watch` watches the unit project.
 
 ### Smoke-testing the production image locally
 
