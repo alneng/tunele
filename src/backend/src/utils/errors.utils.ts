@@ -75,9 +75,12 @@ export class AccessDeniedException extends HttpException {
   }
 }
 
-// Database errors carry the SQL text and bound parameters (user data) in their message and
-// fields, so only identifying fields are logged for them.
-function describeError(error: unknown): LogMeta {
+/**
+ * A loggable summary of any thrown value. Log this instead of the error itself: database errors
+ * carry the SQL text and bound parameters (user data, session IDs) in their message and fields,
+ * so only identifying fields are kept for them.
+ */
+export function describeError(error: unknown): LogMeta {
   if (!(error instanceof Error)) return { name: typeof error };
   // Neither DrizzleQueryError nor pg's DatabaseError sets a useful `name`.
   const name = error.constructor.name;
@@ -96,7 +99,11 @@ function describeError(error: unknown): LogMeta {
       code: (cause as NodeJS.ErrnoException | undefined)?.code,
     };
   }
-  return { name, message: error.message };
+  // HTTP clients such as the preview scraper report the response status here.
+  const { statusCode } = error as { statusCode?: unknown };
+  return typeof statusCode === "number"
+    ? { name, message: error.message, statusCode }
+    : { name, message: error.message };
 }
 
 /**

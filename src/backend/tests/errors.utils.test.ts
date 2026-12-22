@@ -1,29 +1,19 @@
 import { Request, Response } from "express";
-import { DrizzleQueryError } from "drizzle-orm";
-import pg from "pg";
 import Logger from "@/lib/logger";
-import { AccessDeniedException, HttpException, errorHandler } from "@/utils/errors.utils";
+import { SpotifyApiError } from "spotify-audio-previews";
+import {
+  AccessDeniedException,
+  HttpException,
+  describeError,
+  errorHandler,
+} from "@/utils/errors.utils";
+import {
+  FAILED_QUERY,
+  FAILED_QUERY_PARAMS,
+  makeDrizzleError,
+} from "@test/fixtures/errors.fixtures";
 
 jest.mock("@/lib/logger");
-
-const QUERY = 'insert into "users" ("google_sub", "email") values ($1, $2)';
-const PARAMS = ["google-sub-secret", "person@example.com"];
-
-function makeDrizzleError() {
-  const pgError = new pg.DatabaseError(
-    'duplicate key value violates unique constraint "users_pkey"',
-    120,
-    "error",
-  );
-  Object.assign(pgError, {
-    code: "23505",
-    constraint: "users_pkey",
-    table: "users",
-    column: "google_sub",
-    detail: `Key (google_sub)=(${PARAMS[0]}) already exists.`,
-  });
-  return new DrizzleQueryError(QUERY, PARAMS, pgError);
-}
 
 function runHandler(error: unknown) {
   const req = { method: "POST", path: "/api/thing", ip: "203.0.113.7" } as Request;
@@ -62,7 +52,7 @@ describe("errorHandler", () => {
       requestMetadata: { ipAddress: "203.0.113.7" },
     });
     const logged = JSON.stringify(jest.mocked(Logger.error).mock.calls);
-    for (const secret of [...PARAMS, QUERY, error.message, "already exists"]) {
+    for (const secret of [...FAILED_QUERY_PARAMS, FAILED_QUERY, error.message, "already exists"]) {
       expect(logged).not.toContain(secret);
     }
   });
@@ -97,5 +87,22 @@ describe("errorHandler", () => {
     expect(res.status).toHaveBeenCalledWith(error.status);
     expect(res.json).toHaveBeenCalledWith(body);
     expect(Logger.error).not.toHaveBeenCalled();
+  });
+});
+
+describe("describeError", () => {
+  it.each([
+    {
+      kind: "an HTTP client error with a status",
+      error: new SpotifyApiError("Too many requests", 429),
+      summary: {
+        name: "SpotifyApiError",
+        message: "Spotify API error: Too many requests (Status: 429)",
+        statusCode: 429,
+      },
+    },
+    { kind: "a non-error value", error: "boom", summary: { name: "string" } },
+  ])("summarizes $kind", ({ error, summary }) => {
+    expect(describeError(error)).toStrictEqual(summary);
   });
 });

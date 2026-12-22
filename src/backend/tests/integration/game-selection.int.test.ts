@@ -274,8 +274,7 @@ describe("chooseNewGameTrack", () => {
     expect(meta).toEqual({
       playlistId,
       date: "2025-02-30",
-      errorName: "DrizzleQueryError",
-      errorCode: expect.stringMatching(/^22/),
+      error: { name: "DrizzleQueryError", code: expect.stringMatching(/^22/) },
     });
   });
 });

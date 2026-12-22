@@ -4,7 +4,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import { createRateLimiter } from "@/middleware/rate-limit.middleware";
 import Logger from "@/lib/logger";
-import { errorHandler } from "@/utils/errors.utils";
+import { describeError, errorHandler } from "@/utils/errors.utils";
 import { httpRequestLogger, metricsMiddleware } from "@/middleware/http.middleware";
 import { correlationMiddleware } from "@/middleware/correlation.middleware";
 import config from "@/config";
@@ -54,7 +54,7 @@ process.on("uncaughtException", (error) => {
   Logger.error("Uncaught Exception", { error, stack: error.stack });
   process.exit(1);
 });
-process.on("unhandledRejection", (reason, promise) => {
-  Logger.error("Unhandled Rejection", { reason, promise });
+process.on("unhandledRejection", (reason) => {
+  Logger.error("Unhandled Rejection", { reason: describeError(reason) });
   process.exit(1);
 });

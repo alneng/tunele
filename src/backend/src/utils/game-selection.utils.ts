@@ -1,34 +1,14 @@
-import { DrizzleQueryError } from "drizzle-orm";
-import pg from "pg";
 import { getPreview, SpotifyApiError } from "spotify-audio-previews";
 import { repos } from "@/db";
 import type { GameWithTrack } from "@/db/repos/games.repo";
 import type { CandidateTrack } from "@/db/repos/playlists.repo";
 import Logger from "@/lib/logger";
-import { EmptyPlaylistException, HttpException } from "@/utils/errors.utils";
+import { describeError, EmptyPlaylistException, HttpException } from "@/utils/errors.utils";
 
 /** Failed scrapes one call tolerates before treating the playlist as having no usable songs. */
 export const MAX_SCRAPE_ATTEMPTS = 5;
 
 const FAILURE_MESSAGE = "Failed to choose new game track";
-
-// Database error messages can embed query parameters, so those report only their name and code.
-function describeError(error: unknown) {
-  if (error instanceof DrizzleQueryError) {
-    const cause = error.cause instanceof pg.DatabaseError ? error.cause : undefined;
-    return { errorName: "DrizzleQueryError", errorCode: cause?.code };
-  }
-  if (error instanceof pg.DatabaseError) {
-    return { errorName: error.name, errorCode: error.code };
-  }
-  if (error instanceof SpotifyApiError) {
-    return { errorName: error.name, errorMessage: error.message, errorStatus: error.statusCode };
-  }
-  if (error instanceof Error) {
-    return { errorName: error.name, errorMessage: error.message };
-  }
-  return { errorName: typeof error };
-}
 
 /** The scraped preview, or null when Spotify has none for the track. */
 async function scrapePreview(track: CandidateTrack): Promise<string | null> {
@@ -64,7 +44,7 @@ async function pickAndCreate(playlistId: number, date: string): Promise<GameWith
           trackId: track.id,
           spotifyId: track.spotifyId,
           date,
-          ...describeError(error),
+          error: describeError(error),
         });
         throw new HttpException(500, FAILURE_MESSAGE);
       }
@@ -103,7 +83,7 @@ export async function chooseNewGameTrack(playlistId: number, date: string): Prom
     return await pickAndCreate(playlistId, date);
   } catch (error) {
     if (error instanceof HttpException) throw error;
-    Logger.error(FAILURE_MESSAGE, { playlistId, date, ...describeError(error) });
+    Logger.error(FAILURE_MESSAGE, { playlistId, date, error: describeError(error) });
     throw new HttpException(500, FAILURE_MESSAGE);
   }
 }
