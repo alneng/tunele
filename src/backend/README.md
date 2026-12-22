@@ -56,6 +56,15 @@ The Drizzle schema in `src/db/schema/` is the source of truth. drizzle-kit gener
 
 CI fails a pull request whose schema and migrations disagree. Each migration must also work with the release before it, because the previous pod keeps serving while CI migrates.
 
+### Tests
+
+`yarn workspace backend test` runs two Jest projects in sequence:
+
+- **unit** (`tests/**/*.test.ts`): no database; repositories are replaced with `mockRepos()` from `tests/helpers/mockRepos.ts`.
+- **integration** (`tests/**/*.int.test.ts`): starts one throwaway `postgres:18-alpine` container through Testcontainers, applies the migrations, and runs the files one at a time. Every table is truncated before each test. Docker must be running.
+
+`yarn workspace backend test:watch` watches the unit project only.
+
 To stop Redis and Postgres when you're done:
 
 ```bash

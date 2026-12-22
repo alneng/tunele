@@ -19,7 +19,7 @@ A Heardle clone after the game shut down on May 5th, 2023
 1. **Developer Tools**
    - [Git](https://git-scm.com/downloads)
    - [Node.js 24](https://nodejs.org/en/about/previous-releases)
-   - [Docker](https://www.docker.com/get-started) (for Redis)
+   - [Docker](https://www.docker.com/get-started) (for Redis, Postgres and the integration tests)
    - Yarn - `npm i -g yarn`
 
 2. **External Services**
