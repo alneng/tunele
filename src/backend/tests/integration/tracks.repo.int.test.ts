@@ -44,7 +44,7 @@ describe("TracksRepo", () => {
   });
 
   describe("upsertMany", () => {
-    it("replaces a stored track's metadata and keeps its id", async () => {
+    it("refreshes a stored track's cover and URL but keeps its name, artists and id", async () => {
       const existing = await makeTrack();
       const update = incoming(existing.spotifyId, {
         spotifyExternalUrl: "https://open.spotify.com/episode/renamed",
@@ -58,8 +58,8 @@ describe("TracksRepo", () => {
       expect(refs).toEqual([{ id: existing.id, spotifyId: existing.spotifyId }]);
       expect(await storedTrack(existing.spotifyId)).toMatchObject({
         spotifyExternalUrl: update.spotifyExternalUrl,
-        song: update.song,
-        artists: update.artists,
+        song: existing.song,
+        artists: existing.artists,
         albumCover: update.albumCover,
       });
     });
