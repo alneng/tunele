@@ -40,8 +40,6 @@ async function positions(playlistId: number) {
     .orderBy(asc(playlistTracks.position));
 }
 
-beforeEach(clearMainPlaylistIdMemo);
-
 describe("eligibility", () => {
   it.each([
     { case: "a never-played track", playedAt: null, eligible: true },
