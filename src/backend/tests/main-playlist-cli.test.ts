@@ -101,7 +101,7 @@ describe("main playlist CLI", () => {
     expect(await runLoad([PLAYLIST_ID, "--confirm", HOST], fetchPlaylist)).toBe(1);
 
     expect(errors.mock.calls.flat().join("\n")).toContain(
-      "Spotify request failed (404): Failed to use playlist: Playlist not found",
+      "Fetching the playlist failed (404): Failed to use playlist: Playlist not found",
     );
   });
 });

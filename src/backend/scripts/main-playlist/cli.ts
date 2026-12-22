@@ -67,7 +67,7 @@ function refuseOnHttpError(fetchPlaylist: FetchPlaylist): FetchPlaylist {
     } catch (error) {
       const status = (error as { status?: unknown }).status;
       if (error instanceof Error && typeof status === "number") {
-        throw new OperatorError(`Spotify request failed (${status}): ${error.message}`);
+        throw new OperatorError(`Fetching the playlist failed (${status}): ${error.message}`);
       }
       throw error;
     }

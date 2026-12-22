@@ -43,10 +43,7 @@ type ValidationFailure = {
   fields?: string[];
 };
 
-/**
- * A position Firestore offers but Postgres does not, because Postgres tracks plays per track and
- * the same track was played at another position of the list.
- */
+/** A playlist position whose eligibility differs between Firestore and Postgres for an accepted reason. */
 type EligibilityException = { playlist: PlaylistKey; position: number; spotifyId: string };
 
 /**

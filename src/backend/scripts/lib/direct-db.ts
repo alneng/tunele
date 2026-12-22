@@ -62,8 +62,8 @@ export type DirectDatabase = DatabaseTarget & {
 /**
  * Opens a connection to DATABASE_DIRECT_URL for a script that writes, but only when `confirmHost`
  * names the same host, so a URL left in the shell from another session can't be written to by
- * accident. The URL comes from the process environment, never from a .env file: drizzle.config.ts
- * loads .env, so a direct URL there would also become the migration target.
+ * accident, wherever the URL came from. Set it inline for the run rather than in a .env file:
+ * drizzle.config.ts loads .env, so a direct URL there would also become the migration target.
  */
 export function openDirectDatabase(confirmHost: string | undefined): DirectDatabase {
   const url = process.env.DATABASE_DIRECT_URL;
