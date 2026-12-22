@@ -172,7 +172,8 @@ export const EXPIRED_SESSION = "00000000-0000-4000-8000-0000000000b1";
 /**
  * A small export shaped like production: two main snapshots, custom playlists with resets and a
  * repeated track, games before and after resets, an episode game, and users with main, custom,
- * duplicate and unmatched results. Tracks played since the latest reset are marked playedBefore.
+ * duplicate (the finished one first, then second) and unmatched results. Tracks played since the
+ * latest reset are marked playedBefore.
  */
 export function backfillSource(): FirestoreExport {
   return sourceOf({
@@ -218,7 +219,14 @@ export function backfillSource(): FirestoreExport {
       user("sub-a", {
         data: {
           main: [gameResult(2), gameResult(1), gameResult(1, { score: 6, hasFinished: false })],
-          custom: { plGames: [gameResult(2, { score: 0 }), gameResult(1)], plDup: [] },
+          custom: {
+            plGames: [
+              gameResult(2, { score: 6, hasFinished: false }),
+              gameResult(2, { score: 0 }),
+              gameResult(1),
+            ],
+            plDup: [],
+          },
         },
       }),
       user("sub-b", {

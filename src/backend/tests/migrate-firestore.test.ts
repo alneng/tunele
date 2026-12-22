@@ -90,12 +90,12 @@ describe("migrate-firestore transform", () => {
       {
         table: "gamePlays",
         reason: "user dropped",
-        ref: { userSub: "sub-noemail", playlist: "main", gameNumber: 1 },
+        ref: { userSub: "sub-noemail", playlist: "main", gameNumber: 1, index: 0 },
       },
       {
         table: "gamePlays",
         reason: "user dropped",
-        ref: { userSub: "sub-noemail", playlist: "plKnown", gameNumber: 2 },
+        ref: { userSub: "sub-noemail", playlist: "plKnown", gameNumber: 2, index: 0 },
       },
     ]);
   });
@@ -619,14 +619,40 @@ describe("migrate-firestore transform", () => {
       {
         table: "gamePlays",
         reason: "unknown game number",
-        ref: { userSub: "sub-a", playlist: "main", gameNumber: 2 },
+        ref: { userSub: "sub-a", playlist: "main", gameNumber: 2, index: 1 },
       },
       {
         table: "gamePlays",
         reason: "unknown playlist",
-        ref: { userSub: "sub-a", playlist: "plUnknown", gameNumber: 1 },
+        ref: { userSub: "sub-a", playlist: "plUnknown", gameNumber: 1, index: 0 },
       },
     ]);
+  });
+
+  it.each([
+    ["a finished result over an earlier unfinished one", [false, true, true], 1, [0, 2]],
+    ["the first of two finished results", [true, true], 0, [1]],
+    ["the first of two unfinished results", [false, false], 0, [1]],
+  ])("keeps %s for one game", (_label, finished, keptIndex, droppedIndexes) => {
+    const results = finished.map((hasFinished, score) => ({ ...result(1), score, hasFinished }));
+    const { rows, report } = transform(
+      sourceOf({
+        users: [user("sub-a", { data: { main: results, custom: {} } })],
+        gameTracks: [mainGame(game("m1", 1, "2024-03-01", { createdAt: "2024-03-01 08:00:00" }))],
+      }),
+      NOW,
+    );
+
+    expect(rows.gamePlays).toEqual([
+      { userSub: "sub-a", playlistKey: "main", gameNumber: 1, ...omitId(results[keptIndex]) },
+    ]);
+    expect(report.dropped).toEqual(
+      droppedIndexes.map((index) => ({
+        table: "gamePlays",
+        reason: "duplicate result",
+        ref: { userSub: "sub-a", playlist: "main", gameNumber: 1, index },
+      })),
+    );
   });
 
   it("flags one Spotify ID with two different external URLs as fatal", () => {

@@ -508,12 +508,13 @@ class Transformer {
         [MAIN_PLAYLIST_KEY, main],
         ...Object.entries(custom),
       ];
-      const seen = new Set<string>();
+      const kept = new Map<string, { row: GamePlayRow; ref: IssueRef }>();
 
       for (const [playlistKey, results] of groups) {
-        for (const result of results ?? []) {
+        for (const [index, result] of (results ?? []).entries()) {
           const key = gameKey(playlistKey, result.id);
-          const ref = { userSub, playlist: playlistKey, gameNumber: result.id };
+          // The index tells validation which of several results for one game was dropped.
+          const ref = { userSub, playlist: playlistKey, gameNumber: result.id, index };
           if (!userKept) {
             this.drop("gamePlays", "user dropped", ref);
             continue;
@@ -526,11 +527,6 @@ class Transformer {
             this.drop("gamePlays", "unknown game number", ref);
             continue;
           }
-          if (seen.has(key)) {
-            this.drop("gamePlays", "duplicate result", ref);
-            continue;
-          }
-          seen.add(key);
           const row: GamePlayRow = {
             userSub,
             playlistKey,
@@ -540,9 +536,19 @@ class Transformer {
             hasFinished: result.hasFinished,
             guessList: result.guessList,
           };
-          this.rows.gamePlays.push(row);
+          const previous = kept.get(key);
+          if (!previous) {
+            kept.set(key, { row, ref });
+          } else if (!previous.row.hasFinished && row.hasFinished) {
+            // The same rule as the live merge: finished beats unfinished, otherwise the first wins.
+            this.drop("gamePlays", "duplicate result", previous.ref);
+            kept.set(key, { row, ref });
+          } else {
+            this.drop("gamePlays", "duplicate result", ref);
+          }
         }
       }
+      this.rows.gamePlays.push(...[...kept.values()].map(({ row }) => row));
     }
   }
 }

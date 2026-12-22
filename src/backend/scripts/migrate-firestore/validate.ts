@@ -17,7 +17,6 @@ import {
 } from "@/db/schema";
 import { savedGameDataTransformer } from "@/transformers/user-data.transformers";
 import type { GameResult, SavedGameData } from "@/types/game.types";
-import { gameKey } from "./load";
 import { parseEasternTimestamp, spotifyIdFromUrl } from "./transform";
 import {
   MAIN_PLAYLIST_KEY,
@@ -313,40 +312,23 @@ async function checkContent(db: DbExecutor, result: TransformResult) {
   );
 }
 
-const DUPLICATE_RESULT = "duplicate result";
-
 /**
  * The saved data Firestore served this user, minus the results the transform dropped, in the
- * order the API returns. A duplicate result's first occurrence is the one the transform kept.
+ * order the API returns. Drops name a result by its index, so a kept duplicate is told apart.
  */
 export function expectedSavedData(
   userSub: string,
   user: RawUser,
   dropped: DroppedRow[],
 ): SavedGameData {
-  const drops = dropped.filter((d) => d.table === "gamePlays" && d.ref?.userSub === userSub);
-  const dropKey = (d: DroppedRow) => gameKey(String(d.ref?.playlist), Number(d.ref?.gameNumber));
-  const unmatched = new Set(drops.filter((d) => d.reason !== DUPLICATE_RESULT).map(dropKey));
-  const duplicates = new Map<string, number>();
-  for (const d of drops.filter((d) => d.reason === DUPLICATE_RESULT)) {
-    duplicates.set(dropKey(d), (duplicates.get(dropKey(d)) ?? 0) + 1);
-  }
-
-  const seen = new Set<string>();
+  const at = (playlist: unknown, index: unknown) => JSON.stringify([playlist, index]);
+  const drops = new Set(
+    dropped
+      .filter((d) => d.table === "gamePlays" && d.ref?.userSub === userSub)
+      .map((d) => at(d.ref?.playlist, d.ref?.index)),
+  );
   const kept = (playlist: PlaylistKey, results: GameResult[]) =>
-    results
-      .filter((r) => {
-        const key = gameKey(playlist, r.id);
-        if (unmatched.has(key)) return false;
-        const pending = duplicates.get(key) ?? 0;
-        if (seen.has(key) && pending > 0) {
-          duplicates.set(key, pending - 1);
-          return false;
-        }
-        seen.add(key);
-        return true;
-      })
-      .sort((a, b) => a.id - b.id);
+    results.filter((_, index) => !drops.has(at(playlist, index))).sort((a, b) => a.id - b.id);
 
   const blob = user.data ?? { main: [], custom: {} };
   const data: SavedGameData = { main: kept(MAIN_PLAYLIST_KEY, blob.main ?? []), custom: {} };
