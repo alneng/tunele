@@ -69,6 +69,22 @@ describe("SessionService", () => {
         );
       },
     );
+
+    it.each([
+      { forwarded: "2001:db8::1", stored: "2001:db8::1" },
+      { forwarded: "::ffff:198.51.100.4", stored: "::ffff:198.51.100.4" },
+      { forwarded: "unknown", stored: null },
+      { forwarded: "198.51.100.4:4711", stored: null },
+      { forwarded: "fe80::1%eth0", stored: null },
+    ])("stores the client address $forwarded as $stored", async ({ forwarded, stored }) => {
+      await SessionService.createSession(TEST_USER_IDENTITY, TEST_REFRESH_TOKEN, {
+        ipAddress: forwarded,
+      });
+
+      expect(mockedRepos.sessions.create).toHaveBeenCalledWith(
+        expect.objectContaining({ ipAddress: stored }),
+      );
+    });
   });
 
   describe("getSession", () => {

@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { RedisService } from "@/lib/redis.service";
 import { repos } from "@/db";
 import type { Session } from "@/db/repos/sessions.repo";
@@ -7,6 +8,13 @@ import Logger from "@/lib/logger";
 import { AccessDeniedException } from "@/utils/errors.utils";
 import { CacheKeys } from "@/utils/redis.utils";
 import config from "@/config";
+
+// The column is inet, which rejects anything but a bare address (Node accepts IPv6 zone IDs; Postgres
+// doesn't). req.ip comes from a forwarded header the client can set, so an unstorable value is
+// dropped rather than failing the login.
+function storableIp(ip: string | undefined): string | null {
+  return ip && isIP(ip) && !ip.includes("%") ? ip : null;
+}
 
 /**
  * SessionService manages user sessions with two-tier storage:
@@ -198,7 +206,7 @@ export class SessionService {
       email: session.email,
       name: session.name,
       googleRefreshToken: session.googleRefreshToken,
-      ipAddress: session.metadata?.ipAddress ?? null,
+      ipAddress: storableIp(session.metadata?.ipAddress),
       createdAt: session.createdAt,
       expiresAt: session.expiresAt,
       lastAccessed: session.lastAccessed,
