@@ -1,8 +1,10 @@
 import { asc, eq, sql } from "drizzle-orm";
+import pg from "pg";
+import { ROWS_PER_STATEMENT } from "@/db/batch";
 import { GamePlaysRepo, type GamePlayInput } from "@/db/repos/gamePlays.repo";
 import { gamePlays } from "@/db/schema";
-import type { TrackGuess } from "@/types/game.types";
-import { getTestDb } from "@test/helpers/pg";
+import { sampleGuess as guess } from "@test/fixtures/game.fixtures";
+import { getTestDb, waitUntilBlockedBy } from "@test/helpers/pg";
 import { setupMainPlaylist } from "@test/helpers/setupMainPlaylist";
 import { makeGame, makeGamePlay } from "@test/factories/games";
 import { makePlaylist } from "@test/factories/playlists";
@@ -10,13 +12,6 @@ import { makeTrack } from "@test/factories/tracks";
 import { makeUser } from "@test/factories/users";
 
 const repo = new GamePlaysRepo(getTestDb());
-
-const guess: TrackGuess = {
-  answer: { song: "Song", artists: ["Artist"], formattedString: "Song - Artist" },
-  isCorrect: false,
-  isSkipped: true,
-  isArtist: false,
-};
 
 const unfinished = { score: 1, hasStarted: true, hasFinished: false, guessList: [guess] };
 const finished = { score: 2, hasStarted: true, hasFinished: true, guessList: [guess, guess] };
@@ -29,6 +24,16 @@ async function setup(gameCount: number) {
   const gameIds: number[] = [];
   for (let i = 0; i < gameCount; i++) gameIds.push((await makeGame(refs)).id);
   return { userSub: user.googleSub, gameIds, refs };
+}
+
+// One statement instead of a factory call per game, for tests that need hundreds of games.
+async function insertGames(refs: { playlistId: number; trackId: number }, count: number) {
+  const { rows } = await getTestDb().execute<{ id: string }>(sql`
+    INSERT INTO games (playlist_id, game_number, game_date, track_id, preview_url)
+    SELECT ${refs.playlistId}, n, DATE '2000-01-01' + n, ${refs.trackId}, 'https://p.scdn.co/x'
+    FROM generate_series(1, ${count}) AS n
+    RETURNING id`);
+  return rows.map((row) => Number(row.id));
 }
 
 function storedPlays(userSub: string) {
@@ -126,21 +131,59 @@ describe("GamePlaysRepo.upsertMany", () => {
     ]);
   });
 
-  // Drizzle builds SQL for this many rows slowly under ts-jest (plain Node needs under 1 s).
-  it("writes more rows than one statement's parameter limit allows", async () => {
+  it("writes a batch that spans more than one statement", async () => {
     const { userSub, refs } = await setup(0);
-    // Six parameters per play: past 10,922 rows a single INSERT exceeds Postgres's 65,535.
-    const count = 11_000;
-    const { rows } = await getTestDb().execute<{ id: string }>(sql`
-      INSERT INTO games (playlist_id, game_number, game_date, track_id, preview_url)
-      SELECT ${refs.playlistId}, n, DATE '2000-01-01' + n, ${refs.trackId}, 'https://p.scdn.co/x'
-      FROM generate_series(1, ${count}) AS n
-      RETURNING id`);
-    const plays = rows.map((row) => ({ gameId: Number(row.id), ...finished, guessList: [] }));
+    const count = ROWS_PER_STATEMENT + 1;
+    const gameIds = await insertGames(refs, count);
+    const plays = gameIds.map((gameId) => ({ gameId, ...finished, guessList: [] }));
 
     expect(await repo.upsertMany(userSub, plays)).toBe(count);
     expect(await storedPlays(userSub)).toHaveLength(count);
-  }, 30_000);
+  });
+
+  it("stores plays under the given user even when an input object names another", async () => {
+    const { userSub, gameIds } = await setup(1);
+    const victim = await makeUser();
+    const hostile = { gameId: gameIds[0], ...finished, userSub: victim.googleSub, id: 999 };
+
+    await repo.upsertMany(userSub, [hostile as GamePlayInput]);
+
+    expect(await storedPlays(userSub)).toHaveLength(1);
+    expect(await storedPlays(victim.googleSub)).toHaveLength(0);
+    const [row] = await getTestDb().select({ id: gamePlays.id }).from(gamePlays);
+    expect(row.id).not.toBe(999);
+  });
+
+  it("locks rows in game order, so it never deadlocks with a sync in the opposite order", async () => {
+    const { userSub, refs } = await setup(0);
+    const [first, middle, last] = await insertGames(refs, 3);
+    const other = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
+    await other.connect();
+    try {
+      const insertPlay = (gameId: number) =>
+        other.query(
+          `INSERT INTO game_plays (user_sub, game_id, score, has_started, has_finished, guess_list)
+           VALUES ($1, $2, 0, true, false, '[]')`,
+          [userSub, gameId],
+        );
+      const [{ pid }] = (await other.query("SELECT pg_backend_pid() AS pid")).rows;
+      await other.query("BEGIN");
+      await insertPlay(first);
+
+      // Given newest first; an unsorted write would take `last` before waiting on `first`.
+      const sync = repo.upsertMany(
+        userSub,
+        [last, middle, first].map((gameId) => ({ gameId, ...finished })),
+      );
+      await waitUntilBlockedBy(pid);
+      await insertPlay(last);
+      await other.query("COMMIT");
+
+      await expect(sync).resolves.toBe(3);
+    } finally {
+      await other.end();
+    }
+  });
 
   it("returns 0 for no results", async () => {
     expect(await repo.upsertMany("no-such-user", [])).toBe(0);
