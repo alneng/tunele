@@ -6,14 +6,24 @@ import * as schema from "@/db/schema";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-// truncateAll wipes every table, so refuse anything but the throwaway test container.
-function assertTestDatabase() {
+/**
+ * Throws unless the app's database is the throwaway container the integration setup started.
+ * truncateAll wipes every table, and a shell-set TEST_DATABASE_URL must not be enough to aim it
+ * at a real database.
+ */
+export function assertTestDatabase() {
   const url = config.database.url;
-  if (config.env !== "test" || url !== process.env.TEST_DATABASE_URL) {
+  if (
+    config.env !== "test" ||
+    !process.env.TEST_DATABASE_CONTAINER_ID ||
+    url !== process.env.TEST_DATABASE_URL
+  ) {
     throw new Error("Refusing to touch a database the integration setup did not start");
   }
-  if (!LOCAL_HOSTS.has(new URL(url).hostname)) {
-    throw new Error("Refusing to touch a non-local database from tests");
+  const parsed = new URL(url);
+  // Query parameters can override the host the driver connects to, so allow none.
+  if (!LOCAL_HOSTS.has(parsed.hostname) || parsed.search !== "" || parsed.pathname !== "/test") {
+    throw new Error("Refusing to touch a database that is not the local test container");
   }
 }
 
