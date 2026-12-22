@@ -4,3 +4,6 @@ build/
 coverage/
 *.lock
 yarn.lock
+
+# drizzle-kit output is committed exactly as generated
+src/backend/src/db/migrations/

@@ -2,6 +2,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import config from "@/config";
 import { buildRepos, type DbExecutor, type Repos } from "@/db/registry";
+import * as schema from "@/db/schema";
 
 // node-postgres opens connections lazily, so importing this module sends no queries.
 // connectionTimeoutMillis defaults to 0 (wait forever) in node-postgres; bound it explicitly.
@@ -11,7 +12,7 @@ const pool = new pg.Pool({
   connectionTimeoutMillis: 10_000,
 });
 
-export const db = drizzle(pool);
+export const db = drizzle(pool, { schema });
 
 export const repos = buildRepos(db);
 
