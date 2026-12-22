@@ -1,0 +1,312 @@
+import { asc, count, eq } from "drizzle-orm";
+import { playlistResets, playlists, playlistTracks } from "@/db/schema";
+import {
+  clearMainPlaylistIdMemo,
+  eligiblePositionsQuery,
+  PlaylistsRepo,
+} from "@/db/repos/playlists.repo";
+import { getTestDb } from "@test/helpers/pg";
+import { setupMainPlaylist } from "@test/helpers/setupMainPlaylist";
+import { makeGame } from "@test/factories/games";
+import { makePlaylist, makePlaylistReset, makePlaylistTrack } from "@test/factories/playlists";
+import { makeTrack } from "@test/factories/tracks";
+
+const HOUR = 60 * 60 * 1000;
+const EARLIER_RESET = new Date("2024-01-01T00:00:00Z");
+const LATEST_RESET = new Date("2024-06-01T00:00:00Z");
+const at = (base: Date, offset: number) => new Date(base.getTime() + offset);
+const unavailable = { previewUnavailable: true, previewUrl: null };
+
+const repo = () => new PlaylistsRepo(getTestDb());
+
+async function eligible(playlistId: number) {
+  const rows = await eligiblePositionsQuery(getTestDb(), playlistId);
+  return rows.sort((a, b) => a.position - b.position);
+}
+
+async function countResets(playlistId: number) {
+  const [{ n }] = await getTestDb()
+    .select({ n: count() })
+    .from(playlistResets)
+    .where(eq(playlistResets.playlistId, playlistId));
+  return n;
+}
+
+async function positions(playlistId: number) {
+  return getTestDb()
+    .select({ position: playlistTracks.position, trackId: playlistTracks.trackId })
+    .from(playlistTracks)
+    .where(eq(playlistTracks.playlistId, playlistId))
+    .orderBy(asc(playlistTracks.position));
+}
+
+beforeEach(clearMainPlaylistIdMemo);
+
+describe("eligibility", () => {
+  it.each([
+    { case: "a never-played track", playedAt: null, eligible: true },
+    { case: "a track played only before the latest reset", playedAt: -HOUR, eligible: true },
+    { case: "a track played after the latest reset", playedAt: HOUR, eligible: false },
+    { case: "a track played on the latest reset instant", playedAt: 0, eligible: false },
+    {
+      case: "a track played only in another playlist",
+      playedAt: HOUR,
+      eligible: true,
+      elsewhere: true,
+    },
+    { case: "a track with no preview", playedAt: null, eligible: false, track: unavailable },
+  ])("treats $case as eligible: $eligible", async (c) => {
+    const playlist = await makePlaylist();
+    const track = await makeTrack(c.track);
+    await makePlaylistTrack(playlist.id, 0, track.id);
+    await makePlaylistReset(playlist.id, { resetAt: EARLIER_RESET });
+    await makePlaylistReset(playlist.id, { resetAt: LATEST_RESET });
+    if (c.playedAt !== null) {
+      const playlistId = c.elsewhere ? (await makePlaylist()).id : playlist.id;
+      await makeGame(
+        { playlistId, trackId: track.id },
+        { createdAt: at(LATEST_RESET, c.playedAt) },
+      );
+    }
+
+    const picked = await repo().pickCandidate(playlist.id, false);
+
+    if (c.eligible) {
+      expect(await eligible(playlist.id)).toEqual([{ position: 0, trackId: track.id }]);
+      expect(picked).toEqual({
+        track: {
+          id: track.id,
+          spotifyId: track.spotifyId,
+          previewUrl: track.previewUrl,
+          previewUnavailable: track.previewUnavailable,
+          song: track.song,
+          artists: track.artists,
+          albumCover: track.albumCover,
+          spotifyExternalUrl: track.spotifyExternalUrl,
+        },
+        didReset: false,
+      });
+    } else {
+      expect(await eligible(playlist.id)).toEqual([]);
+      expect(picked).toBeNull();
+    }
+  });
+
+  it("counts any game as played when the playlist was never reset", async () => {
+    const playlist = await makePlaylist();
+    const track = await makeTrack();
+    await makePlaylistTrack(playlist.id, 0, track.id);
+    await makeGame(
+      { playlistId: playlist.id, trackId: track.id },
+      { createdAt: new Date("2000-01-01T00:00:00Z") },
+    );
+
+    expect(await eligible(playlist.id)).toEqual([]);
+  });
+
+  it("offers a duplicate track at both positions until it is played, then at neither", async () => {
+    const playlist = await makePlaylist();
+    const repeated = await makeTrack();
+    const other = await makeTrack();
+    await makePlaylistTrack(playlist.id, 0, repeated.id);
+    await makePlaylistTrack(playlist.id, 1, other.id);
+    await makePlaylistTrack(playlist.id, 2, repeated.id);
+
+    expect(await eligible(playlist.id)).toEqual([
+      { position: 0, trackId: repeated.id },
+      { position: 1, trackId: other.id },
+      { position: 2, trackId: repeated.id },
+    ]);
+
+    await makeGame({ playlistId: playlist.id, trackId: repeated.id });
+
+    expect(await eligible(playlist.id)).toEqual([{ position: 1, trackId: other.id }]);
+    expect((await repo().pickCandidate(playlist.id, false))?.track.id).toBe(other.id);
+  });
+
+  it("draws only from the positions the eligibility query returns", async () => {
+    const playlist = await makePlaylist();
+    const played = await makeTrack();
+    const missing = await makeTrack(unavailable);
+    const open = [await makeTrack(), await makeTrack(), await makeTrack()];
+    for (const [position, track] of [played, missing, ...open].entries()) {
+      await makePlaylistTrack(playlist.id, position, track.id);
+    }
+    await makeGame({ playlistId: playlist.id, trackId: played.id });
+
+    const eligibleIds = new Set((await eligible(playlist.id)).map((row) => row.trackId));
+    expect(eligibleIds).toEqual(new Set(open.map((track) => track.id)));
+
+    const drawn = new Set<number>();
+    for (let i = 0; i < 30; i++) {
+      const picked = await repo().pickCandidate(playlist.id, false);
+      drawn.add(picked!.track.id);
+    }
+    for (const id of drawn) expect(eligibleIds).toContain(id);
+  });
+});
+
+describe("pickCandidate resets", () => {
+  it.each([
+    { case: "an exhausted playlist", resetAllowed: true, played: true, picks: true, resets: 2 },
+    { case: "an exhausted playlist", resetAllowed: false, played: true, picks: false, resets: 1 },
+    { case: "a playable playlist", resetAllowed: true, played: false, picks: true, resets: 1 },
+  ])(
+    "on $case with resetAllowed $resetAllowed leaves $resets reset(s)",
+    async ({ resetAllowed, played, picks, resets }) => {
+      const playlist = await makePlaylist();
+      const track = await makeTrack();
+      await makePlaylistTrack(playlist.id, 0, track.id);
+      await makePlaylistReset(playlist.id, { resetAt: LATEST_RESET });
+      if (played) {
+        await makeGame(
+          { playlistId: playlist.id, trackId: track.id },
+          { createdAt: at(LATEST_RESET, HOUR) },
+        );
+      }
+
+      const picked = await repo().pickCandidate(playlist.id, resetAllowed);
+
+      expect(picked && { id: picked.track.id, didReset: picked.didReset }).toEqual(
+        picks ? { id: track.id, didReset: resetAllowed && played } : null,
+      );
+      expect(await countResets(playlist.id)).toBe(resets);
+    },
+  );
+
+  it.each([
+    {
+      case: "only unavailable tracks",
+      setup: async (playlistId: number) =>
+        makePlaylistTrack(playlistId, 0, (await makeTrack(unavailable)).id),
+    },
+    { case: "no tracks", setup: async () => {} },
+  ])("rolls back the reset and returns null for $case", async ({ setup }) => {
+    const playlist = await makePlaylist();
+    await setup(playlist.id);
+
+    expect(await repo().pickCandidate(playlist.id, true)).toBeNull();
+    expect(await countResets(playlist.id)).toBe(0);
+  });
+
+  it("returns null for a playlist that does not exist", async () => {
+    expect(await repo().pickCandidate(999_999, true)).toBeNull();
+  });
+});
+
+describe("track lists", () => {
+  it("replaceTracks rewrites only this playlist's positions, in order, keeping duplicates", async () => {
+    const playlist = await makePlaylist();
+    const bystander = await makePlaylist();
+    const [a, b, c] = [await makeTrack(), await makeTrack(), await makeTrack()];
+    for (let position = 0; position < 5; position++) {
+      await makePlaylistTrack(playlist.id, position, a.id);
+    }
+    await makePlaylistTrack(bystander.id, 0, a.id);
+
+    await repo().replaceTracks(playlist.id, [b.id, a.id, b.id, c.id]);
+
+    expect(await positions(playlist.id)).toEqual([
+      { position: 0, trackId: b.id },
+      { position: 1, trackId: a.id },
+      { position: 2, trackId: b.id },
+      { position: 3, trackId: c.id },
+    ]);
+    expect(await positions(bystander.id)).toEqual([{ position: 0, trackId: a.id }]);
+
+    await repo().replaceTracks(playlist.id, []);
+    expect(await repo().countTracks(playlist.id)).toBe(0);
+  });
+
+  it("replaceTracks numbers positions continuously across insert batches", async () => {
+    const playlist = await makePlaylist();
+    const [a, b, c] = [await makeTrack(), await makeTrack(), await makeTrack()];
+    const trackIds = Array.from({ length: 2500 }, (_, i) => [a.id, b.id, c.id][i % 3]);
+
+    await repo().replaceTracks(playlist.id, trackIds);
+
+    expect(await positions(playlist.id)).toEqual(
+      trackIds.map((trackId, position) => ({ position, trackId })),
+    );
+  });
+
+  it("listTracks returns songs in position order with duplicates", async () => {
+    const playlist = await makePlaylist();
+    const first = await makeTrack({ song: "First", artists: ["A", "B"] });
+    const second = await makeTrack({ song: "Second", artists: ["C"] });
+    await makePlaylistTrack(playlist.id, 2, first.id);
+    await makePlaylistTrack(playlist.id, 0, first.id);
+    await makePlaylistTrack(playlist.id, 1, second.id);
+    await makePlaylistTrack((await makePlaylist()).id, 0, second.id);
+
+    expect(await repo().listTracks(playlist.id)).toEqual([
+      { song: "First", artists: ["A", "B"] },
+      { song: "Second", artists: ["C"] },
+      { song: "First", artists: ["A", "B"] },
+    ]);
+  });
+
+  it("countTracks counts every position of one playlist", async () => {
+    const playlist = await makePlaylist();
+    const track = await makeTrack();
+    await makePlaylistTrack(playlist.id, 0, track.id);
+    await makePlaylistTrack(playlist.id, 1, track.id);
+    await makePlaylistTrack((await makePlaylist()).id, 0, track.id);
+
+    expect(await repo().countTracks(playlist.id)).toBe(2);
+  });
+});
+
+describe("playlist rows", () => {
+  it("getMainPlaylistId misses without caching, then memoizes the found id", async () => {
+    await makePlaylist();
+    expect(await repo().getMainPlaylistId()).toBeNull();
+
+    const main = await setupMainPlaylist();
+    expect(main.id).not.toBe(1);
+    expect(await repo().getMainPlaylistId()).toBe(main.id);
+
+    await getTestDb().delete(playlists).where(eq(playlists.id, main.id));
+    const replacement = await setupMainPlaylist();
+    expect(await repo().getMainPlaylistId()).toBe(main.id);
+
+    clearMainPlaylistIdMemo();
+    expect(await repo().getMainPlaylistId()).toBe(replacement.id);
+  });
+
+  it("creates, finds and updates a custom playlist", async () => {
+    const other = await makePlaylist({ spotifySnapshotId: "untouched" });
+    const created = await repo().create("p".repeat(22), "snap-1");
+
+    expect(created).toMatchObject({
+      source: "spotify",
+      spotifyPlaylistId: "p".repeat(22),
+      spotifySnapshotId: "snap-1",
+    });
+    expect(await repo().getBySpotifyId("p".repeat(22))).toEqual(created);
+    expect(await repo().getBySpotifyId("q".repeat(22))).toBeNull();
+
+    await repo().updateSnapshotId(created.id, "snap-2");
+    expect(await repo().getBySpotifyId("p".repeat(22))).toMatchObject({
+      spotifySnapshotId: "snap-2",
+    });
+    expect(await repo().getBySpotifyId(other.spotifyPlaylistId!)).toMatchObject({
+      spotifySnapshotId: "untouched",
+    });
+  });
+
+  it("recordReset stores the snapshot at the current time", async () => {
+    const playlist = await makePlaylist();
+    const before = Date.now();
+
+    await repo().recordReset(playlist.id, "snap-1");
+
+    const rows = await getTestDb()
+      .select()
+      .from(playlistResets)
+      .where(eq(playlistResets.playlistId, playlist.id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].spotifySnapshotId).toBe("snap-1");
+    expect(Math.abs(rows[0].resetAt.getTime() - before)).toBeLessThan(60_000);
+  });
+});
