@@ -1,7 +1,7 @@
-import { asc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { getPreview } from "spotify-audio-previews";
 import { repos } from "@/db";
-import { games, playlistResets, playlists, playlistTracks } from "@/db/schema";
+import { playlists, playlistTracks } from "@/db/schema";
 import Logger from "@/lib/logger";
 import { RedisService } from "@/lib/redis.service";
 import CustomGameService from "@/services/custom-game.services";
@@ -13,6 +13,7 @@ import { makeGame } from "@test/factories/games";
 import { makePlaylist, makePlaylistReset, makePlaylistTrack } from "@test/factories/playlists";
 import { makeTrack } from "@test/factories/tracks";
 import { spotifyItem, spotifyPlaylist } from "@test/fixtures/spotify.fixtures";
+import { gamesOf, resetsOf } from "@test/helpers/playlistState";
 
 jest.mock("@/lib/redis.service");
 jest.mock("@/utils/spotify.utils");
@@ -42,18 +43,6 @@ async function storedPlaylist() {
     .from(playlists)
     .where(eq(playlists.spotifyPlaylistId, PLAYLIST_ID));
   return row;
-}
-
-function gamesOf(playlistId: number) {
-  return getTestDb()
-    .select()
-    .from(games)
-    .where(eq(games.playlistId, playlistId))
-    .orderBy(asc(games.gameNumber));
-}
-
-function resetsOf(playlistId: number) {
-  return getTestDb().select().from(playlistResets).where(eq(playlistResets.playlistId, playlistId));
 }
 
 async function trackOrder(playlistId: number) {

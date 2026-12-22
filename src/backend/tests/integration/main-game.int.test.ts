@@ -1,12 +1,12 @@
-import { asc, eq } from "drizzle-orm";
 import { getPreview } from "spotify-audio-previews";
 import { games } from "@/db/schema";
 import Logger from "@/lib/logger";
 import MainGameService from "@/services/main-game.services";
-import { countRows, getTestDb } from "@test/helpers/pg";
+import { countRows } from "@test/helpers/pg";
 import { setupMainPlaylist } from "@test/helpers/setupMainPlaylist";
 import { makePlaylistTrack } from "@test/factories/playlists";
 import { makeTrack } from "@test/factories/tracks";
+import { gamesOf, seedTracks } from "@test/helpers/playlistState";
 
 jest.mock("spotify-audio-previews", () => ({
   ...jest.requireActual("spotify-audio-previews"),
@@ -27,21 +27,7 @@ const NEXT_DATE = "2025-05-02";
 
 async function seedMainPlaylist(trackCount: number) {
   const { id: mainId } = await setupMainPlaylist();
-  const seeded = [];
-  for (let position = 0; position < trackCount; position++) {
-    const track = await makeTrack();
-    await makePlaylistTrack(mainId, position, track.id);
-    seeded.push(track);
-  }
-  return { mainId, tracks: seeded };
-}
-
-function mainGames(mainId: number) {
-  return getTestDb()
-    .select()
-    .from(games)
-    .where(eq(games.playlistId, mainId))
-    .orderBy(asc(games.gameNumber));
+  return { mainId, tracks: await seedTracks(mainId, Array(trackCount).fill({})) };
 }
 
 describe("MainGameService against Postgres", () => {
@@ -58,7 +44,7 @@ describe("MainGameService against Postgres", () => {
     const { mainId, tracks } = await seedMainPlaylist(2);
 
     const first = await MainGameService.getDailySong(DATE);
-    const [created] = await mainGames(mainId);
+    const [created] = await gamesOf(mainId);
     const track = tracks.find((t) => t.id === created.trackId)!;
     expect(first).toStrictEqual({
       song: track.song,
@@ -74,7 +60,7 @@ describe("MainGameService against Postgres", () => {
 
     const second = await MainGameService.getDailySong(NEXT_DATE);
     expect(second.id).toBe(2);
-    expect((await mainGames(mainId)).map((g) => [g.gameNumber, g.gameDate])).toEqual([
+    expect((await gamesOf(mainId)).map((g) => [g.gameNumber, g.gameDate])).toEqual([
       [1, DATE],
       [2, NEXT_DATE],
     ]);
@@ -88,7 +74,7 @@ describe("MainGameService against Postgres", () => {
     await expect(MainGameService.postStats(DATE, 3)).resolves.toEqual({ success: true });
     await expect(MainGameService.postStats(DATE, 3)).resolves.toEqual({ success: true });
     await expect(MainGameService.postStats(DATE, 0)).resolves.toEqual({ success: true });
-    const [game] = await mainGames(mainId);
+    const [game] = await gamesOf(mainId);
     expect(game.stats).toEqual([1, 0, 0, 2, 0, 0, 0]);
 
     await expect(MainGameService.postStats(NEXT_DATE, 3)).rejects.toMatchObject({

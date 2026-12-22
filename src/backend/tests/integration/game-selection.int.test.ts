@@ -1,15 +1,16 @@
-import { asc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { getPreview, InvalidTrackIdError, SpotifyApiError } from "spotify-audio-previews";
 import { repos } from "@/db";
-import { games, playlistResets, tracks } from "@/db/schema";
+import { tracks } from "@/db/schema";
 import Logger from "@/lib/logger";
 import { EmptyPlaylistException, HttpException } from "@/utils/errors.utils";
 import { chooseNewGameTrack, MAX_SCRAPE_ATTEMPTS } from "@/utils/game-selection.utils";
 import { countRows, getTestDb } from "@test/helpers/pg";
 import { setupMainPlaylist } from "@test/helpers/setupMainPlaylist";
 import { makeGame } from "@test/factories/games";
-import { makePlaylist, makePlaylistReset, makePlaylistTrack } from "@test/factories/playlists";
+import { makePlaylist, makePlaylistReset } from "@test/factories/playlists";
 import { makeTrack } from "@test/factories/tracks";
+import { gamesOf, resetsOf, seedTracks } from "@test/helpers/playlistState";
 
 jest.mock("spotify-audio-previews", () => ({
   ...jest.requireActual("spotify-audio-previews"),
@@ -27,25 +28,7 @@ const unavailable = { previewUrl: null, previewUnavailable: true };
 
 async function seedPlaylist(trackOverrides: NewTrack[], playlist?: { id: number }) {
   const playlistId = (playlist ?? (await makePlaylist())).id;
-  const seeded = [];
-  for (const [position, overrides] of trackOverrides.entries()) {
-    const track = await makeTrack(overrides);
-    await makePlaylistTrack(playlistId, position, track.id);
-    seeded.push(track);
-  }
-  return { playlistId, tracks: seeded };
-}
-
-function gamesOf(playlistId: number) {
-  return getTestDb().select().from(games).where(eq(games.playlistId, playlistId));
-}
-
-function resetsOf(playlistId: number) {
-  return getTestDb()
-    .select()
-    .from(playlistResets)
-    .where(eq(playlistResets.playlistId, playlistId))
-    .orderBy(asc(playlistResets.resetAt));
+  return { playlistId, tracks: await seedTracks(playlistId, trackOverrides) };
 }
 
 async function trackRow(id: number) {
