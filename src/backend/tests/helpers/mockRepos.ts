@@ -9,7 +9,9 @@ function mockMethods<T extends object>(instance: T): jest.Mocked<T> {
   if (proto === Object.prototype) throw new Error("mockRepos expects each repo to be a class");
   for (; proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
     for (const name of Object.getOwnPropertyNames(proto)) {
-      if (name !== "constructor" && typeof proto[name] === "function" && !(name in mocked)) {
+      // Read the descriptor rather than proto[name], which would run a getter against the prototype.
+      const isMethod = typeof Object.getOwnPropertyDescriptor(proto, name)?.value === "function";
+      if (name !== "constructor" && isMethod && !Object.hasOwn(mocked, name)) {
         mocked[name] = jest.fn();
       }
     }

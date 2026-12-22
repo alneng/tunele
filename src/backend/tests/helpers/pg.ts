@@ -27,7 +27,7 @@ export function assertTestDatabase() {
   }
 }
 
-const tableNames = (Object.values(schema) as unknown[])
+export const tableNames = (Object.values(schema) as unknown[])
   .filter((value): value is PgTable => is(value, PgTable))
   .map((table) => getTableName(table));
 

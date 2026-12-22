@@ -1,9 +1,18 @@
 import { playlistResets, playlists, playlistTracks } from "@/db/schema";
 import { getTestDb } from "@test/helpers/pg";
-import { nextNumber, spotifyLikeId } from "@test/factories/ids";
+import { spotifyLikeId } from "@test/factories/ids";
 
 type NewPlaylist = typeof playlists.$inferInsert;
 type NewPlaylistReset = typeof playlistResets.$inferInsert;
+
+let lastResetAt = 0;
+
+// Near the current time so a reset made after a game also sorts after it, and strictly
+// increasing so two resets of one playlist never share an instant.
+function nextResetAt() {
+  lastResetAt = Math.max(Date.now(), lastResetAt + 1);
+  return new Date(lastResetAt);
+}
 
 /** A custom (Spotify) playlist; use setupMainPlaylist for the main one. */
 export async function makePlaylist(overrides: Partial<NewPlaylist> = {}) {
@@ -30,7 +39,7 @@ export async function makePlaylistReset(
     .insert(playlistResets)
     .values({
       playlistId,
-      resetAt: new Date(Date.UTC(2024, 0, 1) + nextNumber() * 1000),
+      resetAt: nextResetAt(),
       ...overrides,
     })
     .returning();

@@ -10,7 +10,7 @@ import {
   tracks,
   users,
 } from "@/db/schema";
-import { getTestDb, truncateAll } from "@test/helpers/pg";
+import { getTestDb, tableNames, truncateAll } from "@test/helpers/pg";
 import { setupMainPlaylist } from "@test/helpers/setupMainPlaylist";
 import { makeGame, makeGamePlay } from "@test/factories/games";
 import { makePlaylist, makePlaylistReset, makePlaylistTrack } from "@test/factories/playlists";
@@ -46,12 +46,12 @@ describe("schema constraints", () => {
   it.each([
     {
       constraint: "tracks_preview_check",
-      case: "unavailable track with a preview",
+      case: "an unavailable track with a preview",
       violate: () => makeTrack({ previewUnavailable: true, previewUrl: "https://p.scdn.co/x" }),
     },
     {
       constraint: "playlists_source_check",
-      case: "main playlist with a Spotify ID",
+      case: "a main playlist with a Spotify ID",
       violate: () =>
         getTestDb()
           .insert(playlists)
@@ -59,11 +59,11 @@ describe("schema constraints", () => {
     },
     {
       constraint: "playlists_source_check",
-      case: "Spotify playlist without an ID",
+      case: "a Spotify playlist without an ID",
       violate: () =>
         getTestDb().insert(playlists).values({ source: "spotify", spotifyPlaylistId: null }),
     },
-  ])("$constraint rejects a $case", async ({ constraint, violate }) => {
+  ])("$constraint rejects $case", async ({ constraint, violate }) => {
     expect(await rejection(violate())).toMatchObject({ code: CHECK_VIOLATION, constraint });
   });
 
@@ -223,8 +223,12 @@ describe("schema constraints", () => {
     expect(await countRows(gamePlays)).toBe(0);
     expect(await countRows(sessions)).toBe(1);
 
+    const otherGame = await makeGame(await makeGameRefs());
+    await makeGamePlay({ userSub: user.googleSub, gameId: otherGame.id });
+
     await getTestDb().delete(users).where(eq(users.googleSub, user.googleSub));
     expect(await countRows(sessions)).toBe(0);
+    expect(await countRows(gamePlays)).toBe(0);
   });
 
   it("truncateAll empties every table in the database and restarts IDs", async () => {
@@ -238,20 +242,22 @@ describe("schema constraints", () => {
 
     await truncateAll();
 
-    // Read the catalog rather than the schema module, so a table the helper misses still fails.
     const { rows } = await getTestDb().execute<{ table_name: string }>(
       sql`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`,
     );
+    const catalogTables = rows.map((row) => row.table_name);
+    // The helper truncates what the schema module exports; a migrated table it doesn't export
+    // would be skipped, so the two lists must match.
+    expect([...tableNames].sort()).toEqual([...catalogTables].sort());
+
     const rowCounts: Record<string, number> = {};
-    for (const { table_name } of rows) {
+    for (const table of catalogTables) {
       const result = await getTestDb().execute<{ n: number }>(
-        sql`SELECT count(*)::int AS n FROM ${sql.identifier(table_name)}`,
+        sql`SELECT count(*)::int AS n FROM ${sql.identifier(table)}`,
       );
-      rowCounts[table_name] = result.rows[0].n;
+      rowCounts[table] = result.rows[0].n;
     }
-    const tables = Object.keys(rowCounts);
-    expect(tables.length).toBeGreaterThan(0);
-    expect(rowCounts).toEqual(Object.fromEntries(tables.map((table) => [table, 0])));
+    expect(rowCounts).toEqual(Object.fromEntries(catalogTables.map((table) => [table, 0])));
     expect((await makeTrack()).id).toBe(1);
   });
 });
