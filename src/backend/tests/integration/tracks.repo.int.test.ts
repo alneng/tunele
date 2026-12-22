@@ -1,4 +1,5 @@
 import { asc, count, eq } from "drizzle-orm";
+import { ROWS_PER_STATEMENT } from "@/db/batch";
 import type { DbExecutor } from "@/db/registry";
 import { TracksRepo, type TrackInput } from "@/db/repos/tracks.repo";
 import { tracks } from "@/db/schema";
@@ -132,9 +133,10 @@ describe("TracksRepo", () => {
       await expect(offline.upsertMany([])).resolves.toEqual([]);
     });
 
-    it("writes more rows than one statement can bind", async () => {
-      // Six parameters per row; past 65,535 parameters a single INSERT is rejected.
-      const distinct = Array.from({ length: 11_000 }, () => incoming(spotifyLikeId("bulk")));
+    it("writes a batch that spans more than one statement", async () => {
+      const distinct = Array.from({ length: ROWS_PER_STATEMENT + 1 }, () =>
+        incoming(spotifyLikeId("bulk")),
+      );
       const input = [...distinct, distinct[0]];
 
       const refs = await repo.upsertMany(input);
@@ -143,6 +145,27 @@ describe("TracksRepo", () => {
       expect(refs.sort(byId)).toEqual(await storedRefs());
       const [{ n }] = await getTestDb().select({ n: count() }).from(tracks);
       expect(n).toBe(distinct.length);
+    });
+
+    it("ignores keys outside the track columns on an input object", async () => {
+      const spotifyId = spotifyLikeId("trk");
+      const hostile = { ...incoming(spotifyId), id: 999, previewUnavailable: true };
+
+      const [ref] = await repo.upsertMany([hostile as TrackInput]);
+
+      expect(ref.id).not.toBe(999);
+      expect(await storedTrack(spotifyId)).toMatchObject({ previewUnavailable: false });
+    });
+
+    it("does not deadlock when overlapping batches arrive in opposite orders", async () => {
+      const batch = Array.from({ length: 200 }, () => incoming(spotifyLikeId("shared")));
+      await repo.upsertMany(batch);
+
+      for (let round = 0; round < 3; round++) {
+        await expect(
+          Promise.all([repo.upsertMany(batch), repo.upsertMany([...batch].reverse())]),
+        ).resolves.toHaveLength(2);
+      }
     });
   });
 
@@ -167,5 +190,16 @@ describe("TracksRepo", () => {
 
     expect(await storedTrack(target.spotifyId)).toMatchObject(expected);
     expect(await storedTrack(bystander.spotifyId)).toEqual(bystander);
+  });
+
+  it("setPreviewUrl leaves a track another request marked unavailable untouched", async () => {
+    const track = await makeTrack({ previewUnavailable: true, previewUrl: null });
+
+    await repo.setPreviewUrl(track.id, INCOMING_PREVIEW);
+
+    expect(await storedTrack(track.spotifyId)).toMatchObject({
+      previewUrl: null,
+      previewUnavailable: true,
+    });
   });
 });
