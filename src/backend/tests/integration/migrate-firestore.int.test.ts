@@ -75,6 +75,17 @@ describe("migrate-firestore load and validate", () => {
     expect(validation.ok).toBe(true);
   });
 
+  it("treats a Firestore entry without playedBefore as unplayed", async () => {
+    const legacy = entry("a");
+    delete (legacy as Partial<typeof legacy>).playedBefore;
+
+    const { validation } = await loadAndValidate(
+      sourceOf({ customPlaylists: [customPlaylist("plLegacy", { tracklist: [legacy] })] }),
+    );
+
+    expect(validation).toEqual({ ok: true, failures: [], allowedExceptions: [] });
+  });
+
   it("truncates, restarts identities and reproduces every table exactly on a second load", async () => {
     const source = backfillSource();
     await loadAndValidate(source);

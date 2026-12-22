@@ -384,10 +384,9 @@ async function checkEligibility(
     const tracklist =
       key === MAIN_PLAYLIST_KEY ? latestMainTracklist(source) : (customTracklists.get(key) ?? []);
     const inPostgres = new Set((await eligiblePositionsQuery(db, id)).map((p) => p.position));
+    // Truthiness as in the game code, which treats a missing flag as unset.
     const inFirestore = new Set(
-      tracklist.flatMap((t, position) =>
-        t.playedBefore === false && t.nullPreview !== true ? [position] : [],
-      ),
+      tracklist.flatMap((t, position) => (!t.playedBefore && !t.nullPreview ? [position] : [])),
     );
 
     const positions = [...new Set([...inPostgres, ...inFirestore])].sort((a, b) => a - b);
@@ -400,7 +399,7 @@ async function checkEligibility(
         continue;
       }
       const playedElsewhere = tracklist.some(
-        (t, other) => other !== position && t.spotifyUri === spotifyId && t.playedBefore === true,
+        (t, other) => other !== position && t.spotifyUri === spotifyId && !!t.playedBefore,
       );
       if (playedElsewhere) allowed.push(ref);
       else failures.push({ check: "eligibility", ref, problem: "eligible in Firestore only" });
