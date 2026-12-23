@@ -1,9 +1,12 @@
 import { Request, Response, NextFunction } from "express";
 import { requireAuth } from "@/middleware/auth.middleware";
 import { SessionService } from "@/lib/session.service";
+import Logger from "@/lib/logger";
 import { createExpiredSession, createMockSession } from "@test/fixtures/session.fixtures";
+import { makeDrizzleError } from "@test/fixtures/errors.fixtures";
 
 jest.mock("@/lib/session.service");
+jest.mock("@/lib/logger");
 
 describe("Auth Middleware", () => {
   let mockRequest: Partial<Request>;
@@ -78,6 +81,27 @@ describe("Auth Middleware", () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
 
       expect(SessionService.updateLastAccessed).toHaveBeenCalledWith(mockSession);
+    });
+
+    it("logs a failed access update without the query parameters", async () => {
+      const mockSession = createMockSession();
+      mockRequest.cookies = { session: mockSession.sessionId };
+      (SessionService.getSession as jest.Mock).mockResolvedValue(mockSession);
+      (SessionService.updateLastAccessed as jest.Mock).mockRejectedValue(
+        makeDrizzleError([new Date().toISOString(), mockSession.sessionId]),
+      );
+
+      await requireAuth(mockRequest as Request, mockResponse as Response, mockNext);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(mockNext).toHaveBeenCalledWith();
+      expect(Logger.error).toHaveBeenCalledWith(
+        "Failed to update session last accessed",
+        expect.objectContaining({ error: expect.objectContaining({ code: "23505" }) }),
+      );
+      expect(JSON.stringify(jest.mocked(Logger.error).mock.calls)).not.toContain(
+        mockSession.sessionId,
+      );
     });
   });
 });

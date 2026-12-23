@@ -1,5 +1,7 @@
 import { ErrorRequestHandler, Request, Response, NextFunction } from "express";
-import Logger from "@/lib/logger";
+import { DrizzleQueryError } from "drizzle-orm";
+import pg, { type DatabaseError } from "pg";
+import Logger, { type LogMeta } from "@/lib/logger";
 import { getRequestMetadata } from "@/utils/request.utils";
 
 /**
@@ -74,6 +76,37 @@ export class AccessDeniedException extends HttpException {
 }
 
 /**
+ * A loggable summary of any thrown value. Log this instead of the error itself: database errors
+ * carry the SQL text and bound parameters (user data, session IDs) in their message and fields,
+ * so only identifying fields are kept for them.
+ */
+export function describeError(error: unknown): LogMeta {
+  if (!(error instanceof Error)) return { name: typeof error };
+  // Neither DrizzleQueryError nor pg's DatabaseError sets a useful `name`.
+  const name = error.constructor.name;
+  const pgError = [error, error.cause].find(
+    (e): e is DatabaseError => e instanceof pg.DatabaseError,
+  );
+  if (pgError) {
+    const { code, constraint, table, column } = pgError;
+    return { name, code, constraint, table, column };
+  }
+  if (error instanceof DrizzleQueryError) {
+    const { cause } = error;
+    return {
+      name,
+      cause: cause instanceof Error ? cause.constructor.name : typeof cause,
+      code: (cause as NodeJS.ErrnoException | undefined)?.code,
+    };
+  }
+  // HTTP clients such as the preview scraper report the response status here.
+  const { statusCode } = error as { statusCode?: unknown };
+  return typeof statusCode === "number"
+    ? { name, message: error.message, statusCode }
+    : { name, message: error.message };
+}
+
+/**
  * Error handling middleware. Takes the error and sends back the status of it and the message
  */
 export const errorHandler: ErrorRequestHandler = (
@@ -99,12 +132,11 @@ export const errorHandler: ErrorRequestHandler = (
     res.status(error.status).json({ ...additionalErrorInfo, message: error.message });
   } else {
     Logger.error("errorHandler encountered unexpected error", {
-      error,
+      error: describeError(error),
       method: req.method,
       path: req.path,
       requestMetadata: getRequestMetadata(req),
     });
-    res.status(500).json({ message: JSON.stringify(error) });
-    throw error;
+    res.status(500).json({ message: "Internal server error" });
   }
 };

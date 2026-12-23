@@ -10,7 +10,7 @@ The backend uses **OpenID Connect (OIDC)** for user authentication with Google. 
 - **PKCE:** Proof Key for Code Exchange (S256)
 - **Nonce:** Prevents ID token replay attacks
 - **Session-based Auth:** Server-side sessions with HttpOnly cookies
-- **Two-tier Storage:** Redis cache + Firestore persistence; Google refresh token encrypted at rest
+- **Two-tier Storage:** Redis cache + Postgres persistence; Google refresh token encrypted at rest
 
 ### Auth Flow
 

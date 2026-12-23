@@ -7,7 +7,7 @@ export interface RequestMetadata {
 }
 
 /**
- * Session data stored in both Redis and Firestore
+ * Session data stored in both Redis and Postgres
  */
 export interface SessionData {
   sessionId: string;

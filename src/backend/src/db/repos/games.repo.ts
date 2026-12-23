@@ -1,4 +1,5 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
+import { chunks } from "@/db/batch";
 import type { DbExecutor } from "@/db/registry";
 import { lockPlaylist } from "@/db/repos/playlists.repo";
 import { games, tracks } from "@/db/schema";
@@ -19,6 +20,9 @@ export type GameWithTrack = {
   albumCover: string;
   spotifyExternalUrl: string;
 };
+
+/** A game's natural key: its playlist and its number within that playlist. */
+export type GameRef = { playlistId: number; gameNumber: number };
 
 const MAX_SCORE = 6;
 
@@ -110,13 +114,24 @@ export class GamesRepo {
     return result.rows.length > 0;
   }
 
-  /** Maps each game number that exists in the playlist to its game ID; unknown numbers are omitted. */
-  async idsByNumber(playlistId: number, gameNumbers: number[]): Promise<Map<number, number>> {
-    if (gameNumbers.length === 0) return new Map();
-    const rows = await this.db
-      .select({ id: games.id, gameNumber: games.gameNumber })
-      .from(games)
-      .where(and(eq(games.playlistId, playlistId), inArray(games.gameNumber, gameNumbers)));
-    return new Map(rows.map((row) => [row.gameNumber, row.id]));
+  /**
+   * Finds the game ID for each (playlist, game number) that exists; unknown pairs are omitted. One
+   * statement per chunk, however many playlists the pairs span.
+   */
+  async idsByNumber(refs: GameRef[]): Promise<(GameRef & { id: number })[]> {
+    const found: (GameRef & { id: number })[] = [];
+    for (const [, chunk] of chunks(refs)) {
+      const wanted = sql.join(
+        chunk.map((ref) => sql`(${ref.playlistId}::bigint, ${ref.gameNumber}::int)`),
+        sql`, `,
+      );
+      found.push(
+        ...(await this.db
+          .select({ id: games.id, playlistId: games.playlistId, gameNumber: games.gameNumber })
+          .from(games)
+          .where(sql`(${games.playlistId}, ${games.gameNumber}) IN (VALUES ${wanted})`)),
+      );
+    }
+    return found;
   }
 }

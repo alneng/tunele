@@ -1,10 +1,19 @@
-import _ from "lodash";
-import db from "@/lib/firebase";
-import { mergeGameData } from "@/utils/user.utils";
-import { SavedGameData } from "@/types/game.types";
-import { FirebaseUser } from "@/types/firebase.types";
+import { repos, withTransaction } from "@/db";
+import type { GamePlayInput } from "@/db/repos/gamePlays.repo";
+import { savedGameDataTransformer } from "@/transformers/user-data.transformers";
+import type { GameResult, SavedGameData } from "@/types/game.types";
 import { HttpException } from "@/utils/errors.utils";
 import Logger from "@/lib/logger";
+
+async function assertUserExists(userId: string): Promise<void> {
+  if (await repos.users.getById(userId)) return;
+  Logger.error("Couldn't find user in database but session is valid", { userId });
+  throw new HttpException(404, "User not found");
+}
+
+async function readSavedData(userId: string): Promise<SavedGameData> {
+  return savedGameDataTransformer(await repos.gamePlays.listByUser(userId));
+}
 
 export default class UserService {
   /**
@@ -14,69 +23,66 @@ export default class UserService {
    * @returns the user's saved data
    */
   static async getUserData(userId: string): Promise<{ status: number; message: SavedGameData }> {
-    const data = await db.getDocument<FirebaseUser>("users", userId);
-
-    if (!data) {
-      Logger.error("Couldn't find user in database but session is valid", {
-        userId,
-      });
-      throw new HttpException(404, "User not found");
-    }
-
-    if (data.data) {
-      return { status: 200, message: data.data };
-    }
-
-    // User document has no game data
-    const defaultData = { main: [], custom: {} };
-    await db.updateDocument<Partial<FirebaseUser>>("users", userId, {
-      data: defaultData,
-    });
-    return { status: 200, message: defaultData };
+    await assertUserExists(userId);
+    return { status: 200, message: await readSavedData(userId) };
   }
 
   /**
-   * Update a user's saved data
+   * Stores the client's results and returns everything saved for the user. A stored result is
+   * kept unless it is unfinished and the incoming one is finished. Results for a playlist or game
+   * that doesn't exist are dropped.
    *
    * @param userId the user id (Google sub)
-   * @param bodyData the data to save for the user
-   * @returns the user's saved data
+   * @param data the validated results to save for the user
+   * @returns 201 when any result was stored, else 200, with the user's saved data
    */
   static async updateUserData(
     userId: string,
-    bodyData: SavedGameData,
+    data: SavedGameData,
   ): Promise<{ status: number; message: SavedGameData }> {
-    const savedData = await db.getDocument<FirebaseUser>("users", userId);
+    await assertUserExists(userId);
 
-    if (!savedData) {
-      Logger.error("Couldn't find user in database but session is valid", {
-        userId,
-      });
-      throw new HttpException(404, "User not found");
-    }
+    const { written, dropped } = await withTransaction(async (tx) => {
+      // A bounded number of statements however many playlists the body names, since each one is
+      // a round trip on a connection this transaction holds.
+      const mainId = data.main.length > 0 ? await tx.playlists.getMainPlaylistId() : null;
+      const customIds = await tx.playlists.idsBySpotifyId(Object.keys(data.custom));
 
-    const gameData = savedData.data;
+      const wanted: { playlistId: number; result: GameResult }[] = [];
+      let dropped = 0;
+      const collect = (playlistId: number | null | undefined, results: GameResult[]) => {
+        if (playlistId == null) dropped += results.length;
+        else for (const result of results) wanted.push({ playlistId, result });
+      };
+      collect(mainId, data.main);
+      for (const [spotifyPlaylistId, results] of Object.entries(data.custom)) {
+        collect(customIds.get(spotifyPlaylistId), results);
+      }
 
-    // User does not have any data saved
-    if (!gameData) {
-      const defaultData = { main: [], custom: {} };
-      // Update existing document with default data
-      await db.updateDocument<Partial<FirebaseUser>>("users", userId, {
-        data: defaultData,
-      });
-      return { status: 200, message: defaultData };
-    }
+      const found = await tx.games.idsByNumber(
+        wanted.map(({ playlistId, result }) => ({ playlistId, gameNumber: result.id })),
+      );
+      const gameIds = new Map(found.map((g) => [`${g.playlistId}:${g.gameNumber}`, g.id]));
 
-    // User already has data saved and it is the same as the data to save
-    if (_.isEqual(gameData, bodyData)) {
-      return { status: 200, message: gameData };
-    }
+      const plays: GamePlayInput[] = [];
+      for (const { playlistId, result } of wanted) {
+        const gameId = gameIds.get(`${playlistId}:${result.id}`);
+        if (gameId === undefined) {
+          dropped += 1;
+          continue;
+        }
+        const { score, hasStarted, hasFinished, guessList } = result;
+        plays.push({ gameId, score, hasStarted, hasFinished, guessList });
+      }
 
-    // User already has data saved and it is different from the data to save
-    const mergedData = mergeGameData(gameData, bodyData);
-    await db.updateDocument<Partial<FirebaseUser>>("users", userId, {
-      data: mergedData,
+      const written = plays.length > 0 ? await tx.gamePlays.upsertMany(userId, plays) : 0;
+      return { written, dropped };
     });
-    return { status: 201, message: mergedData };
+
+    if (dropped > 0) {
+      Logger.warn("Dropped synced results for unknown playlists or games", { userId, dropped });
+    }
+
+    return { status: written > 0 ? 201 : 200, message: await readSavedData(userId) };
   }
 }
