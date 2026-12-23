@@ -16,5 +16,4 @@ export type TrackMetadata = {
   albumCover: string;
   externalUrl: string;
   trackPreview: string | null;
-  nullPreview?: boolean; // Indicates if a preview is not available
 };

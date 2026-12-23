@@ -15,10 +15,7 @@ describe("track transformers", () => {
   test("a cached game track with extra fields reads back as the six API fields", () => {
     const cached: GameTrack & Record<string, unknown> = {
       ...apiFields,
-      date: "2024-01-26",
-      createdAt: "2024-01-26 00:00:01",
-      stats: { 0: 1, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 },
-      totalPlays: 1,
+      removedField: "cached by an earlier release",
     };
     expect(gameTrackTransformer(cached)).toStrictEqual(apiFields);
   });
