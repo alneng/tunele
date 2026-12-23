@@ -17,7 +17,6 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:check": "drizzle-kit check",
-    "backfill": "tsx scripts/migrate-firestore/index.ts",
     "main-playlist:load": "tsx --env-file=.env scripts/main-playlist/load.ts",
     "main-playlist:reset": "tsx scripts/main-playlist/reset.ts"
   },
@@ -29,7 +28,6 @@
     "express": "^4.20.0",
     "express-rate-limit": "^7.5.0",
     "express-validator": "^7.0.1",
-    "firebase-admin": "^11.8.0",
     "google-auth-library": "^9.1.0",
     "helmet": "^8.0.0",
     "luxon": "^3.3.0",
