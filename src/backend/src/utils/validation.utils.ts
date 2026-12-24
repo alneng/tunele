@@ -28,14 +28,16 @@ export function isValidPlaylistId(validationObject: ValidationChain) {
   return validationObject.isString().notEmpty().isLength({ min: 22, max: 22 });
 }
 
-export function isValidTimezoneString(tz: string) {
+/**
+ * Requires a valid `timeZone` in the part of the request the controller reads it from. Luxon treats
+ * an undefined zone as the server's, so one sent elsewhere would silently yield the server's date.
+ */
+export function isValidTimezone(location: "query" | "body") {
   return function (req: Request, res: Response, next: NextFunction) {
-    const timeZoneQuery = req.query[tz];
-    const { timeZone } = req.body;
-    const timeZoneValue = timeZoneQuery ?? timeZone ?? "invalid";
-    if (!DateTime.local().setZone(timeZoneValue).isValid) {
+    const { timeZone } = req[location];
+    if (typeof timeZone !== "string" || !DateTime.local().setZone(timeZone).isValid) {
       return res.status(400).json({
-        errors: [{ type: "field", msg: "Invalid timeZone", location: "query" }],
+        errors: [{ type: "field", msg: "Invalid timeZone", location }],
       });
     }
     next();
