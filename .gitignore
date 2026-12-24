@@ -12,3 +12,6 @@ tools/
 !.env.example
 .DS_Store
 .vercel
+
+# Claude Code worktrees
+.claude/worktrees/
