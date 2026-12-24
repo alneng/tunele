@@ -27,10 +27,9 @@ export default class MainGameController {
 
   static async postStats(req: Request, res: Response, next: NextFunction) {
     try {
-      const timeZone = req.query.timeZone;
-      const now = DateTime.local().setZone(timeZone as string);
+      const { score, timeZone } = req.body;
+      const now = DateTime.local().setZone(timeZone);
       const localDate = now.toFormat("yyyy-MM-dd");
-      const { score } = req.body;
 
       const status = await MainGameService.postStats(localDate, score);
       return res.status(200).json(status);

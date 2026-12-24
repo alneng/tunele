@@ -32,10 +32,9 @@ export default class CustomGameController {
   static async postStats(req: Request, res: Response, next: NextFunction) {
     try {
       const playlistId = req.params.playlistId;
-      const timeZone = req.query.timeZone;
-      const now = DateTime.local().setZone(timeZone as string);
+      const { score, timeZone } = req.body;
+      const now = DateTime.local().setZone(timeZone);
       const localDate = now.toFormat("yyyy-MM-dd");
-      const { score } = req.body;
 
       const status = await CustomGameService.postStats(playlistId, localDate, score);
       return res.status(200).json(status);

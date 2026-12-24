@@ -1,7 +1,7 @@
 import express from "express";
 import { param } from "express-validator";
 import { validateInputs } from "@/utils/validation.utils";
-import { isValidPlaylistId, isValidScore, isValidTimezoneString } from "@/utils/validation.utils";
+import { isValidPlaylistId, isValidScore, isValidTimezone } from "@/utils/validation.utils";
 import CustomGameController from "@/controllers/custom-game.controllers";
 
 const router = express.Router();
@@ -9,7 +9,7 @@ const router = express.Router();
 router.get(
   "/:playlistId/dailySong",
   isValidPlaylistId(param("playlistId")),
-  isValidTimezoneString("timeZone"),
+  isValidTimezone("query"),
   validateInputs,
   CustomGameController.getDailySong,
 );
@@ -24,7 +24,7 @@ router.get(
 router.post(
   "/:playlistId/stats",
   isValidPlaylistId(param("playlistId")),
-  isValidTimezoneString("timeZone"),
+  isValidTimezone("body"),
   isValidScore(),
   validateInputs,
   CustomGameController.postStats,
