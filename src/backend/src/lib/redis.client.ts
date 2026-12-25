@@ -18,7 +18,9 @@ const client = createClient({
     connectTimeout: 5000,
     socketTimeout: 5000,
   },
-  pingInterval: 5000,
+  // Must stay well below socketTimeout. The next ping is scheduled only after the last reply, so at
+  // equal values an idle connection times out before it is pinged.
+  pingInterval: 2000,
   disableOfflineQueue: true,
 });
 
