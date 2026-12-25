@@ -6,7 +6,7 @@ const URL_WITH_SECRET = "postgresql://app:s3cret-pass@ep-test-123.us-east-2.aws.
 describe("databaseTarget", () => {
   it.each([
     "?sslmode=require&channel_binding=require",
-    "?sslmode=verify-full&sslrootcert=/etc/ssl/neon.pem&connect_timeout=10&application_name=backfill",
+    "?sslmode=verify-full&sslrootcert=/etc/ssl/neon.pem&connect_timeout=10&application_name=main-playlist",
   ])("returns the host and database without the credentials for %s", (query) => {
     expect(databaseTarget(`${URL_WITH_SECRET}${query}`)).toStrictEqual({
       host: "ep-test-123.us-east-2.aws.neon.tech",

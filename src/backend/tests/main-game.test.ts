@@ -56,14 +56,7 @@ describe("MainGameService", () => {
 
   describe("getDailySong", () => {
     test("a cached track with extra fields returns the six API fields without the database", async () => {
-      getJSON.mockResolvedValue({
-        ...apiTrack,
-        date: DATE,
-        stats: { 0: 0, 1: 2, 2: 0, 3: 0, 4: 0, 5: 0, 6: 1 },
-        totalPlays: 3,
-        createdAt: "2024-01-27 00:00:01",
-        nullPreview: false,
-      });
+      getJSON.mockResolvedValue({ ...apiTrack, removedField: "cached by an earlier release" });
 
       await expect(MainGameService.getDailySong(DATE)).resolves.toStrictEqual(apiTrack);
       expect(getJSON).toHaveBeenCalledWith(`cache:main:game_track:${DATE}`);

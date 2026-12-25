@@ -13,10 +13,6 @@ interface AppConfig {
     clientKey: string;
   };
 
-  firebase: {
-    serviceAccountKey: string;
-  };
-
   googleOAuth: {
     clientId: string;
     clientSecret: string;
@@ -121,7 +117,6 @@ function loadTestConfig(): AppConfig {
     cors: {},
     cookie: {},
     spotify: { clientKey: "test-spotify-key" },
-    firebase: { serviceAccountKey: "{}" },
     googleOAuth: { clientId: "", clientSecret: "", redirectUri: "" },
     redis: { url: "redis://localhost:6379" },
     database: {
@@ -152,10 +147,6 @@ function loadConfig(): AppConfig {
 
     spotify: {
       clientKey: requireEnv("SPOTIFY_CLIENT_KEY"),
-    },
-
-    firebase: {
-      serviceAccountKey: requireEnv("FIREBASE_SERVICE_ACCOUNT_KEY"),
     },
 
     googleOAuth: {

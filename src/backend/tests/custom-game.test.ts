@@ -78,11 +78,7 @@ describe("getDailySong", () => {
   it("returns the API fields of a cached value with extra fields without touching Spotify or the database", async () => {
     mockRedis.getJSON.mockResolvedValue({
       ...gameTrack,
-      date: DATE,
-      stats: { 0: 1, 1: 0 },
-      totalPlays: 1,
-      spotifyUri: "4cOdK2wGLETKBW3PvgPWqT",
-      nullPreview: false,
+      removedField: "cached by an earlier release",
     });
 
     const result = await CustomGameService.getDailySong(PLAYLIST_ID, DATE, false);
