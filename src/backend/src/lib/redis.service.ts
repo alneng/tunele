@@ -1,9 +1,26 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import config from "@/config";
 import client from "@/lib/redis.client";
 import { HttpException, InternalServerErrorException } from "@/utils/errors.utils";
 import Logger from "@/lib/logger";
 import { redisMetrics } from "@/metrics/redis.metrics";
 import { startTimer } from "@/metrics/registry";
+
+// A script, not MULTI: the client queues transactions while it reconnects, despite
+// disableOfflineQueue, so callers would hang through an outage. Subtracting from a counter that has
+// expired or reached zero does nothing, or it would leave credit for the next window.
+const ADD_TO_WINDOW = `
+local amount = tonumber(ARGV[1])
+if amount < 0 and tonumber(redis.call("GET", KEYS[1]) or "0") <= 0 then
+  return { 0, 0 }
+end
+local count = redis.call("INCRBY", KEYS[1], amount)
+redis.call("PEXPIRE", KEYS[1], ARGV[2], "NX")
+return { count, redis.call("PTTL", KEYS[1]) }
+`;
+
+/** Counting runs before every request, so a stalled Redis must not hold it up for long. */
+const ADD_TO_WINDOW_TIMEOUT_MS = 500;
 
 /**
  * Helper to measure operation duration and record metrics
@@ -74,7 +91,9 @@ export class RedisService {
     }
 
     try {
-      await client.quit();
+      // While the client is reconnecting, quit() waits for a connection that may never come.
+      if (client.isReady) await client.quit();
+      else client.destroy();
       Logger.info("Redis disconnected successfully");
     } catch (error) {
       Logger.error("Failed to disconnect from Redis", { error });
@@ -240,6 +259,41 @@ export class RedisService {
         Logger.error(`Error setting expiration for key ${key}`, { error });
         if (config.env === "production") throw new InternalServerErrorException();
         throw new HttpException(500, `Failed to set expiration for key ${key}`);
+      }
+    });
+  }
+
+  /**
+   * Add to a counter that expires a fixed time after it is first written and never goes below
+   * zero. Fails fast when Redis is offline or slow.
+   *
+   * @param key the counter's key
+   * @param amount the amount to add; negative to subtract
+   * @param windowMs the counter's lifetime in milliseconds, used only when the key is new
+   * @returns the counter's new value and the milliseconds until it expires
+   */
+  static async addToWindow(
+    key: string,
+    amount: number,
+    windowMs: number,
+  ): Promise<{ count: number; expiresInMs: number }> {
+    return withMetrics(RedisService.addToWindow.name, async () => {
+      try {
+        const reply = await Promise.race([
+          client.eval(ADD_TO_WINDOW, {
+            keys: [key],
+            arguments: [amount.toString(), windowMs.toString()],
+          }),
+          sleep(ADD_TO_WINDOW_TIMEOUT_MS, undefined, { ref: false }).then(() => {
+            throw new Error(`No reply from Redis within ${ADD_TO_WINDOW_TIMEOUT_MS} ms`);
+          }),
+        ]);
+        const [count, expiresInMs] = reply as [number, number];
+        return { count, expiresInMs };
+      } catch (error) {
+        Logger.error(`Error adding to counter ${key}`, { error });
+        if (config.env === "production") throw new InternalServerErrorException();
+        throw new HttpException(500, `Failed to add to counter ${key}`);
       }
     });
   }

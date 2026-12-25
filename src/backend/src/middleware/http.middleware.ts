@@ -31,7 +31,7 @@ const KNOWN_ROUTE_PREFIXES = [
 
 // Helpers
 
-function getFullPath(req: Request): string {
+export function getFullPath(req: Request): string {
   return (req.baseUrl || "") + (req.path || "");
 }
 
@@ -41,7 +41,7 @@ function isKnownRoute(fullPath: string): boolean {
   );
 }
 
-function isOperationalRoute(fullPath: string): boolean {
+export function isOperationalRoute(fullPath: string): boolean {
   return OPERATIONAL_PATHS.some(
     (prefix) => fullPath === prefix || fullPath.startsWith(prefix + "/"),
   );

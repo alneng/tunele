@@ -1028,25 +1028,25 @@
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "tunele_nodejs_heap_space_size_total_bytes{cluster=\"$cluster\", space=\"old\"}",
-          "legendFormat": "Heap Total (Old Space)",
+          "legendFormat": "Heap Total (Old Space) {{instance}}",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "tunele_nodejs_heap_space_size_used_bytes{cluster=\"$cluster\", space=\"old\"}",
-          "legendFormat": "Heap Used (Old Space)",
+          "legendFormat": "Heap Used (Old Space) {{instance}}",
           "refId": "B"
         },
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "tunele_nodejs_external_memory_bytes{cluster=\"$cluster\"}",
-          "legendFormat": "External Memory",
+          "legendFormat": "External Memory {{instance}}",
           "refId": "C"
         },
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "tunele_process_resident_memory_bytes{cluster=\"$cluster\"}",
-          "legendFormat": "RSS",
+          "legendFormat": "RSS {{instance}}",
           "refId": "D"
         }
       ],
@@ -1105,13 +1105,13 @@
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "tunele_nodejs_eventloop_lag_seconds{cluster=\"$cluster\"}",
-          "legendFormat": "Event Loop Lag",
+          "legendFormat": "Event Loop Lag {{instance}}",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "tunele_nodejs_eventloop_lag_p99_seconds{cluster=\"$cluster\"}",
-          "legendFormat": "Event Loop Lag P99",
+          "legendFormat": "Event Loop Lag P99 {{instance}}",
           "refId": "B"
         }
       ],
@@ -1166,13 +1166,13 @@
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "tunele_nodejs_active_handles_total{cluster=\"$cluster\"}",
-          "legendFormat": "Active Handles",
+          "legendFormat": "Active Handles {{instance}}",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "tunele_nodejs_active_requests_total{cluster=\"$cluster\"}",
-          "legendFormat": "Active Requests",
+          "legendFormat": "Active Requests {{instance}}",
           "refId": "B"
         }
       ],
@@ -1227,7 +1227,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "rate(tunele_nodejs_gc_duration_seconds_sum{cluster=\"$cluster\"}[5m])",
-          "legendFormat": "GC Duration Rate ({{kind}})",
+          "legendFormat": "GC Duration Rate ({{kind}}) {{instance}}",
           "refId": "A"
         }
       ],
@@ -1601,7 +1601,11 @@
         "type": "datasource"
       },
       {
-        "current": {},
+        "current": {
+          "selected": true,
+          "text": "tunele-production",
+          "value": "tunele-production"
+        },
         "definition": "label_values(tunele_http_requests_total, cluster)",
         "hide": 0,
         "includeAll": false,
@@ -1621,7 +1625,7 @@
       }
     ]
   },
-  "time": { "from": "now-1h", "to": "now" },
+  "time": { "from": "now-24h", "to": "now" },
   "timepicker": {},
   "timezone": "browser",
   "title": "Tunele Dependencies",
