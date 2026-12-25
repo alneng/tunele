@@ -1225,7 +1225,11 @@
         "type": "datasource"
       },
       {
-        "current": {},
+        "current": {
+          "selected": true,
+          "text": "tunele-production",
+          "value": "tunele-production"
+        },
         "definition": "label_values(tunele_http_requests_total, cluster)",
         "hide": 0,
         "includeAll": false,
@@ -1245,7 +1249,7 @@
       }
     ]
   },
-  "time": { "from": "now-1h", "to": "now" },
+  "time": { "from": "now-24h", "to": "now" },
   "timepicker": {},
   "timezone": "browser",
   "title": "Tunele API Health",
