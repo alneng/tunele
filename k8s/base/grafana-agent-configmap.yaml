@@ -21,8 +21,12 @@ data:
           scrape_configs:
             # Scrape the Tunele API metrics endpoint
             - job_name: tunele-api
-              static_configs:
-                - targets: ["${API_HOST:-tunele-api}:${API_PORT:-7600}"]
+              # One target per pod: scraping through a load-balanced Service would mix the pods'
+              # counters into one series.
+              dns_sd_configs:
+                - names: ["${API_HOST:-tunele-api-pods}"]
+                  type: A
+                  port: ${API_PORT:-7600}
               metrics_path: /api/metrics
               scheme: http
               authorization:
