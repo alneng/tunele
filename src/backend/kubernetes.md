@@ -60,7 +60,7 @@ Note: `kubectl scale` is an imperative change. The next CI/CD deploy will reset 
 
 Replicas share sessions, caches and rate limits through Redis. Redis runs as one pod, and API readiness depends on it, so a Redis outage stops traffic to every replica.
 
-On shutdown, a pod serves requests for 5 more seconds, then has 20 seconds to finish open requests. Keep the sum below `terminationGracePeriodSeconds` in `k8s/base/api-deployment.yaml`.
+On shutdown, a pod accepts requests for 5 more seconds, then has 15 seconds to finish open ones. The whole shutdown can take up to 27 seconds. Keep `terminationGracePeriodSeconds` in `k8s/base/api-deployment.yaml` above that.
 
 ## Rollbacks
 

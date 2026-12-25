@@ -48,9 +48,14 @@ const server = app.listen(port, "0.0.0.0", async () => {
 });
 
 // Register shutdown handlers
-// once: a second signal gets the default behavior and exits immediately.
-process.once("SIGTERM", () => gracefulShutdown(server, "SIGTERM"));
-process.once("SIGINT", () => gracefulShutdown(server, "SIGINT"));
+let shuttingDown = false;
+const shutDown = (signal: NodeJS.Signals) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  void gracefulShutdown(server, signal);
+};
+process.on("SIGTERM", shutDown);
+process.on("SIGINT", shutDown);
 
 // Handle uncaught exceptions and unhandled rejections
 process.on("uncaughtException", (error) => {

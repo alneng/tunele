@@ -91,7 +91,9 @@ export class RedisService {
     }
 
     try {
-      await client.quit();
+      // While the client is reconnecting, quit() waits for a connection that may never come.
+      if (client.isReady) await client.quit();
+      else client.destroy();
       Logger.info("Redis disconnected successfully");
     } catch (error) {
       Logger.error("Failed to disconnect from Redis", { error });

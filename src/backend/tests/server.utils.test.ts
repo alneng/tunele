@@ -1,5 +1,6 @@
+import { once } from "node:events";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { closeDatabase } from "@/db";
 import { RedisService } from "@/lib/redis.service";
 import { gracefulShutdown } from "@/utils/server.utils";
@@ -52,20 +53,46 @@ it("finishes open requests before closing Redis and Postgres", async () => {
 
   respond();
   await expect(response).resolves.toBe("done");
+  const responded = Date.now();
   await shutdown;
   expect(events).toEqual(["response", "redis", "database", "exit 0"]);
+  // The connection is kept alive, and waiting for its timeout would take 5 seconds.
+  expect(Date.now() - responded).toBeLessThan(2000);
 });
 
-it("exits with an error when a request never finishes", async () => {
-  const { server, response, respond } = await serverWithOpenRequest();
+describe("when something never finishes", () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
+  });
 
-  jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] });
-  const shutdown = gracefulShutdown(server, "SIGTERM");
-  jest.advanceTimersByTime(20_000);
-  expect(events).toEqual(["exit 1"]);
+  it("drops connections that are still open after 15 seconds, then exits cleanly", async () => {
+    const { server, response } = await serverWithOpenRequest();
+    const silent = connect((server.address() as AddressInfo).port, "127.0.0.1").on(
+      "error",
+      () => {},
+    );
+    await once(server, "connection");
 
-  jest.useRealTimers();
-  respond();
-  await response;
-  await shutdown;
+    const shutdown = gracefulShutdown(server, "SIGTERM");
+    jest.advanceTimersByTime(14_999);
+    expect(server.listening).toBe(false);
+    expect(events).toEqual([]);
+
+    jest.advanceTimersByTime(1);
+    await expect(response).rejects.toThrow();
+    await shutdown;
+    expect(events).toEqual(["redis", "database", "exit 0"]);
+    silent.destroy();
+  });
+
+  it("exits with an error after 20 seconds when a store does not close", async () => {
+    jest.mocked(RedisService.disconnect).mockReturnValue(new Promise(() => {}));
+    const server = createServer().listen(0, "127.0.0.1");
+    await once(server, "listening");
+
+    void gracefulShutdown(server, "SIGTERM");
+    await once(server, "close");
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(events).toEqual(["database", "exit 1"]);
+  });
 });
