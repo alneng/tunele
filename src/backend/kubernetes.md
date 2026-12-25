@@ -23,6 +23,7 @@ k8s/
 │   ├── kustomization.yaml
 │   ├── api-deployment.yaml        # tunele-api Deployment (1 replica, rolling update)
 │   ├── api-service.yaml           # ClusterIP service on port 7600
+│   ├── api-pods-service.yaml      # Headless service for per-pod metrics scraping
 │   ├── redis-deployment.yaml      # Redis Deployment (1 replica)
 │   ├── redis-service.yaml         # ClusterIP service on port 6379
 │   ├── grafana-agent-deployment.yaml
@@ -55,7 +56,11 @@ kubectl scale deployment/tunele-api --replicas=1 \
 kubectl get deployment tunele-api -n tunele-prod --context=tunele-prod
 ```
 
-Note: `kubectl scale` is an imperative change. The next CI/CD deploy will reset replicas to whatever is in `api-deployment.yaml` (currently 1). To make a permanent change, update `spec.replicas` in `k8s/base/api-deployment.yaml`.
+Note: `kubectl scale` is an imperative change. The next CI/CD deploy will reset replicas to whatever is in `api-deployment.yaml` (currently 1). To make a permanent change, update `spec.replicas` in `k8s/base/api-deployment.yaml`. That file applies to prod and preview; to scale one environment, patch `spec.replicas` in its overlay.
+
+Replicas share sessions, caches and rate limits through Redis. Redis runs as one pod, and API readiness depends on it, so a Redis outage stops traffic to every replica.
+
+On shutdown, a pod accepts requests for 5 more seconds, then has 15 seconds to finish open ones. The whole shutdown can take up to 27 seconds. Keep `terminationGracePeriodSeconds` in `k8s/base/api-deployment.yaml` above that.
 
 ## Rollbacks
 
@@ -202,10 +207,10 @@ sudo kubectl rollout restart deployment/tunele-api -n tunele-prod
 
 ## Resource Limits
 
-| Container     | CPU Request | Memory Request | Memory Limit |
-| ------------- | ----------- | -------------- | ------------ |
-| tunele-api    | 15m         | 48Mi           | 128Mi        |
-| redis         | 10m         | 8Mi            | 32Mi         |
-| grafana-agent | 5m          | 32Mi           | 64Mi         |
+| Container     | CPU Request | Memory Request | Memory Limit                  |
+| ------------- | ----------- | -------------- | ----------------------------- |
+| tunele-api    | 15m         | 48Mi           | 192Mi (prod), 128Mi (preview) |
+| redis         | 10m         | 8Mi            | 32Mi                          |
+| grafana-agent | 5m          | 32Mi           | 64Mi                          |
 
-To adjust limits, edit the respective deployment YAML in `k8s/base/`.
+To adjust limits in both environments, edit the respective deployment YAML in `k8s/base/`. The prod API memory limit is a patch in `k8s/overlays/prod/kustomization.yaml`.

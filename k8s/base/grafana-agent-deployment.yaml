@@ -27,7 +27,7 @@ spec:
                   name: tunele-api-secrets
                   key: CLUSTER_NAME
             - name: API_HOST
-              value: tunele-api
+              value: tunele-api-pods
             - name: API_PORT
               value: "7600"
             - name: METRICS_AUTH_TOKEN

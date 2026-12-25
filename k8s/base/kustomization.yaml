@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
   - api-deployment.yaml
   - api-service.yaml
+  - api-pods-service.yaml
   - redis-deployment.yaml
   - redis-service.yaml
   - grafana-agent-deployment.yaml

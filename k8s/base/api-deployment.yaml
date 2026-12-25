@@ -43,6 +43,12 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 10
             failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                # Keep serving until the ingress stops routing here; it learns of the termination
+                # at the same time as the pod does.
+                command: ["sleep", "5"]
           resources:
             requests:
               memory: "48Mi"

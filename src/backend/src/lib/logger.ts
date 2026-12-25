@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import winston from "winston";
 import path from "path";
 import LokiTransport from "winston-loki";
@@ -22,6 +23,7 @@ export type LogLevel = "error" | "warn" | "info" | "http";
  */
 export default class Logger {
   private static readonly LOGS_DIR = "logs";
+  private static readonly FLUSH_TIMEOUT_MS = 2_000;
 
   private static readonly LEVELS: Record<LogLevel, number> = {
     error: 0,
@@ -57,6 +59,17 @@ export default class Logger {
 
   static http(message: string, meta?: LogMeta): void {
     Logger.instance.http(message, Logger.buildPayload(meta));
+  }
+
+  /** Sends buffered logs to Loki. Gives up after a short wait, so a slow Loki can't block an exit. */
+  static async flush(): Promise<void> {
+    const loki = Logger.instance.transports.find(
+      (t): t is LokiTransport => t instanceof LokiTransport,
+    );
+    if (!loki) return;
+    // close() sends the buffer now; flush() alone waits for the next scheduled batch.
+    loki.close?.();
+    await Promise.race([loki.flush(), sleep(Logger.FLUSH_TIMEOUT_MS, undefined, { ref: false })]);
   }
 
   // Initialization
@@ -127,6 +140,9 @@ export default class Logger {
           json: true,
           format: winston.format.combine(Logger.correlationIdFormat(), winston.format.json()),
           replaceTimestamp: true,
+          // The transport's own signal handler exits the process as soon as its logs are sent,
+          // cutting off open requests. gracefulShutdown flushes instead.
+          gracefulShutdown: false,
           onConnectionError: (err: Error) => console.error("Loki connection error:", err),
         }),
       );
