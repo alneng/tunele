@@ -207,10 +207,10 @@ sudo kubectl rollout restart deployment/tunele-api -n tunele-prod
 
 ## Resource Limits
 
-| Container     | CPU Request | Memory Request | Memory Limit |
-| ------------- | ----------- | -------------- | ------------ |
-| tunele-api    | 15m         | 48Mi           | 128Mi        |
-| redis         | 10m         | 8Mi            | 32Mi         |
-| grafana-agent | 5m          | 32Mi           | 64Mi         |
+| Container     | CPU Request | Memory Request | Memory Limit                  |
+| ------------- | ----------- | -------------- | ----------------------------- |
+| tunele-api    | 15m         | 48Mi           | 192Mi (prod), 128Mi (preview) |
+| redis         | 10m         | 8Mi            | 32Mi                          |
+| grafana-agent | 5m          | 32Mi           | 64Mi                          |
 
-To adjust limits, edit the respective deployment YAML in `k8s/base/`.
+To adjust limits in both environments, edit the respective deployment YAML in `k8s/base/`. The prod API memory limit is a patch in `k8s/overlays/prod/kustomization.yaml`.

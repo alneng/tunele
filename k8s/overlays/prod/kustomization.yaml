@@ -10,3 +10,12 @@ resources:
 images:
   - name: ghcr.io/alneng/tunele-api
     newTag: latest
+
+patches:
+  - target:
+      kind: Deployment
+      name: tunele-api
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/memory
+        value: 192Mi
