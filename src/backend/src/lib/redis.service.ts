@@ -243,4 +243,34 @@ export class RedisService {
       }
     });
   }
+
+  /**
+   * Add to a counter that expires a fixed time after it is first written.
+   *
+   * @param key the counter's key
+   * @param amount the amount to add; negative to subtract
+   * @param windowMs the counter's lifetime in milliseconds, used only when the key is new
+   * @returns the counter's new value and the milliseconds until it expires
+   */
+  static async addToWindow(
+    key: string,
+    amount: number,
+    windowMs: number,
+  ): Promise<{ count: number; expiresInMs: number }> {
+    return withMetrics(RedisService.addToWindow.name, async () => {
+      try {
+        const [count, , expiresInMs] = await client
+          .multi()
+          .incrBy(key, amount)
+          .pExpire(key, windowMs, "NX")
+          .pTTL(key)
+          .execTyped();
+        return { count, expiresInMs };
+      } catch (error) {
+        Logger.error(`Error adding to counter ${key}`, { error });
+        if (config.env === "production") throw new InternalServerErrorException();
+        throw new HttpException(500, `Failed to add to counter ${key}`);
+      }
+    });
+  }
 }

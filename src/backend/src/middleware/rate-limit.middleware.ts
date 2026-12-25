@@ -2,6 +2,8 @@ import { NextFunction, Request, Response } from "express";
 import { RateLimitException } from "@/utils/errors.utils";
 import config from "@/config";
 import rateLimit from "express-rate-limit";
+import { RedisRateLimitStore } from "@/lib/rate-limit.store";
+import { getFullPath, isOperationalRoute } from "@/middleware/http.middleware";
 
 const rateLimitHandler = (_req: Request, _res: Response, next: NextFunction) => {
   next(new RateLimitException());
@@ -20,6 +22,11 @@ export const createRateLimiter = () => {
       standardHeaders: true,
       legacyHeaders: false,
       skipFailedRequests: true,
+      // Every replica's health probes come from the same node IP, so counting them together would
+      // exceed the limit and get healthy pods restarted.
+      skip: (req) => isOperationalRoute(getFullPath(req)),
+      store: new RedisRateLimitStore("global"),
+      passOnStoreError: true,
       handler: rateLimitHandler,
       validate: { trustProxy: false },
     });
@@ -45,6 +52,8 @@ export const createAuthRateLimiter = () => {
       standardHeaders: true,
       legacyHeaders: false,
       skipFailedRequests: true,
+      store: new RedisRateLimitStore("auth"),
+      passOnStoreError: true,
       handler: rateLimitHandler,
       validate: { trustProxy: false },
     });

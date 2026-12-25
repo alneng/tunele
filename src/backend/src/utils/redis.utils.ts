@@ -13,6 +13,9 @@ export const CacheKeys = {
   // Auth
   OIDC_STATE: (state: string) => `auth:oidc:state:${state}`,
   SESSION: (sessionId: string) => `auth:session:${sessionId}`,
+
+  // Rate limiting
+  RATE_LIMIT: (limiter: string) => `ratelimit:${limiter}:`,
 };
 
 /** How long game and tracklist responses stay cached. */
