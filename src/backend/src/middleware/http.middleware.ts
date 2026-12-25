@@ -35,39 +35,31 @@ export function getFullPath(req: Request): string {
   return (req.baseUrl || "") + (req.path || "");
 }
 
-function isKnownRoute(fullPath: string): boolean {
-  return KNOWN_ROUTE_PREFIXES.some(
+function findKnownPrefix(fullPath: string): string | undefined {
+  return KNOWN_ROUTE_PREFIXES.find(
     (prefix) => fullPath === prefix || fullPath.startsWith(prefix + "/"),
   );
+}
+
+function segments(path: string): string[] {
+  return path.split("/").filter(Boolean);
+}
+
+/**
+ * The matched route's full pattern, such as "/api/playlist/:playlistId/stats". Express clears
+ * req.baseUrl when a handler passes on an error, so the mount path comes from the URL instead: it
+ * is whatever precedes the segments the route itself matched.
+ */
+function fullRoutePattern(fullPath: string, routePath: string): string {
+  const parts = segments(fullPath);
+  const mount = parts.slice(0, parts.length - segments(routePath).length);
+  return `/${mount.join("/")}${routePath}`;
 }
 
 export function isOperationalRoute(fullPath: string): boolean {
   return OPERATIONAL_PATHS.some(
     (prefix) => fullPath === prefix || fullPath.startsWith(prefix + "/"),
   );
-}
-
-/**
- * Replace dynamic path segments with placeholders.
- */
-function normalizeDynamicSegments(path: string): string {
-  return path
-    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ":id")
-    .replace(/\/[A-Za-z0-9]{22}(?=\/|$)/g, "/:playlistId")
-    .replace(/\/\d{4}-\d{2}-\d{2}(?=\/|$)/g, "/:date")
-    .replace(/\/\d+(?=\/|$)/g, "/:id");
-}
-
-/**
- * Normalize route path for metrics labels.
- * Uses Express matched route when available, falls back to prefix
- * matching with dynamic segment normalization.
- */
-function normalizeRoutePath(req: Request): string {
-  if (req.route?.path) {
-    return req.baseUrl + req.route.path;
-  }
-  return normalizeDynamicSegments(getFullPath(req));
 }
 
 // Middleware
@@ -82,15 +74,17 @@ function normalizeRoutePath(req: Request): string {
  */
 export function metricsMiddleware(req: Request, res: Response, next: NextFunction): void {
   const fullPath = getFullPath(req);
+  const knownPrefix = findKnownPrefix(fullPath);
 
   // Unrecognized traffic — no metrics at all
-  if (!isKnownRoute(fullPath)) return next();
+  if (!knownPrefix) return next();
 
   const end = startTimer();
   httpRequestsInFlight.inc();
 
   res.on("finish", () => {
-    const route = normalizeRoutePath(req);
+    // Never the raw path: every distinct label stays in memory until the process exits.
+    const route = req.route?.path ? fullRoutePattern(fullPath, req.route.path) : knownPrefix;
     const labels = {
       method: req.method,
       route,
@@ -126,7 +120,7 @@ export const httpRequestLogger = morgan(
   {
     skip: (req: Request) => {
       const fullPath = getFullPath(req);
-      return !isKnownRoute(fullPath) || isOperationalRoute(fullPath);
+      return !findKnownPrefix(fullPath) || isOperationalRoute(fullPath);
     },
     stream: {
       write: (message: string) => {
