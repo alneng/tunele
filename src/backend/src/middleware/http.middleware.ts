@@ -41,6 +41,21 @@ function findKnownPrefix(fullPath: string): string | undefined {
   );
 }
 
+function segments(path: string): string[] {
+  return path.split("/").filter(Boolean);
+}
+
+/**
+ * The matched route's full pattern, such as "/api/playlist/:playlistId/stats". Express clears
+ * req.baseUrl when a handler passes on an error, so the mount path comes from the URL instead: it
+ * is whatever precedes the segments the route itself matched.
+ */
+function fullRoutePattern(fullPath: string, routePath: string): string {
+  const parts = segments(fullPath);
+  const mount = parts.slice(0, parts.length - segments(routePath).length);
+  return `/${mount.join("/")}${routePath}`;
+}
+
 export function isOperationalRoute(fullPath: string): boolean {
   return OPERATIONAL_PATHS.some(
     (prefix) => fullPath === prefix || fullPath.startsWith(prefix + "/"),
@@ -58,7 +73,8 @@ export function isOperationalRoute(fullPath: string): boolean {
  * - Unrecognized routes (bot/scanner traffic) → skipped entirely
  */
 export function metricsMiddleware(req: Request, res: Response, next: NextFunction): void {
-  const knownPrefix = findKnownPrefix(getFullPath(req));
+  const fullPath = getFullPath(req);
+  const knownPrefix = findKnownPrefix(fullPath);
 
   // Unrecognized traffic — no metrics at all
   if (!knownPrefix) return next();
@@ -68,7 +84,7 @@ export function metricsMiddleware(req: Request, res: Response, next: NextFunctio
 
   res.on("finish", () => {
     // Never the raw path: every distinct label stays in memory until the process exits.
-    const route = req.route?.path ? req.baseUrl + req.route.path : knownPrefix;
+    const route = req.route?.path ? fullRoutePattern(fullPath, req.route.path) : knownPrefix;
     const labels = {
       method: req.method,
       route,

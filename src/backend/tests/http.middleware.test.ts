@@ -5,6 +5,7 @@ import express from "express";
 import cookieParser from "cookie-parser";
 import apiRouter from "@/api";
 import { httpRequestsTotal } from "@/metrics/http.metrics";
+import { RedisService } from "@/lib/redis.service";
 import { metricsMiddleware } from "@/middleware/http.middleware";
 import { errorHandler, RateLimitException } from "@/utils/errors.utils";
 
@@ -81,4 +82,12 @@ test.each([
 ])("labels $path as $route on $status", async ({ path, headers, status, route }) => {
   expect(await request(path, headers)).toBe(status);
   expect(await routeLabels()).toEqual([route]);
+});
+
+test("keeps the full route label when a handler passes on an error", async () => {
+  jest.mocked(RedisService.getJSON).mockRejectedValueOnce(new Error("Redis is down"));
+
+  expect(await request("/api/allSongs")).toBe(500);
+  expect(await request("/api/user/123/fetch-data")).toBe(401);
+  expect(await routeLabels()).toEqual(["/api/allSongs", "/api/user/:id/fetch-data"]);
 });
