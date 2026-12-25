@@ -1,5 +1,9 @@
+import type { Server } from "node:http";
+import { promisify } from "node:util";
+import { closeDatabase } from "@/db";
 import { RedisService } from "@/lib/redis.service";
 import Logger from "@/lib/logger";
+import { describeError } from "@/utils/errors.utils";
 
 /**
  * Attempts to connect to Redis with exponential backoff retry.
@@ -32,19 +36,31 @@ export async function connectToRedisWithRetry(maxRetries = 5, baseDelay = 1000) 
   }
 }
 
+// With the 5 s preStop sleep, must end before terminationGracePeriodSeconds in
+// k8s/base/api-deployment.yaml, or Kubernetes kills the process first.
+const SHUTDOWN_TIMEOUT_MS = 20_000;
+
 /**
- * Handles graceful shutdown of the Express API.
+ * Finishes in-flight requests, closes Redis and Postgres, then exits.
  *
+ * @param server the HTTP server to stop
  * @param signal the signal that triggered the shutdown (e.g., SIGTERM, SIGINT)
  */
-export const gracefulShutdown = async (signal: string) => {
+export const gracefulShutdown = async (server: Server, signal: string) => {
   Logger.info(`Received ${signal}. Starting graceful shutdown...`);
 
+  setTimeout(() => {
+    Logger.error("Graceful shutdown timed out", { timeoutMs: SHUTDOWN_TIMEOUT_MS });
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS).unref();
+
   try {
-    await RedisService.disconnect();
-    Logger.info("Redis connection closed.");
+    // Requests still use both stores, so the server has to drain first.
+    await promisify(server.close.bind(server))();
+    await Promise.all([RedisService.disconnect(), closeDatabase()]);
+    Logger.info("Graceful shutdown complete");
   } catch (error) {
-    Logger.error("Error during Redis shutdown", { error });
+    Logger.error("Error during graceful shutdown", { error: describeError(error) });
   }
 
   process.exit(0);

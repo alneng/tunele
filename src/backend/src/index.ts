@@ -35,7 +35,7 @@ app.use(errorHandler);
 
 // Start server and connect to Redis
 const { port } = config;
-app.listen(port, "0.0.0.0", async () => {
+const server = app.listen(port, "0.0.0.0", async () => {
   Logger.info(`API running at http://localhost:${port}`);
   startNeonUsagePolling();
 
@@ -48,8 +48,9 @@ app.listen(port, "0.0.0.0", async () => {
 });
 
 // Register shutdown handlers
-process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
-process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+// once: a second signal gets the default behavior and exits immediately.
+process.once("SIGTERM", () => gracefulShutdown(server, "SIGTERM"));
+process.once("SIGINT", () => gracefulShutdown(server, "SIGINT"));
 
 // Handle uncaught exceptions and unhandled rejections
 process.on("uncaughtException", (error) => {
