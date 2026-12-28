@@ -4,6 +4,7 @@ import cookieParser from "cookie-parser";
 import express from "express";
 import { Settings } from "luxon";
 import apiRouter from "@/api";
+import Logger from "@/lib/logger";
 import { SessionService } from "@/lib/session.service";
 import AuthService from "@/services/auth.services";
 import CustomGameService from "@/services/custom-game.services";
@@ -168,7 +169,7 @@ test.each<{
   body?: unknown;
   headers?: Record<string, string>;
   location: "params" | "query" | "body";
-  field?: string;
+  field: string;
 }>([
   {
     case: "a missing state",
@@ -212,26 +213,33 @@ test.each<{
     location: "body" as const,
     field,
   })),
-  { case: "no time zone", path: "/dailySong", location: "query" },
-  { case: "an unknown time zone", path: "/dailySong?timeZone=Mars/Base", location: "query" },
+  { case: "no time zone", path: "/dailySong", location: "query", field: "timeZone" },
+  {
+    case: "an unknown time zone",
+    path: "/dailySong?timeZone=Mars/Base",
+    location: "query",
+    field: "timeZone",
+  },
   {
     case: "a repeated time zone",
     path: `/dailySong?timeZone=${LA}&timeZone=${LA}`,
     location: "query",
+    field: "timeZone",
   },
   {
     case: "a time zone in the query of a POST",
     path: `/stats?timeZone=${LA}`,
     body: { score: 1 },
     location: "body",
+    field: "timeZone",
   },
-  {
-    case: "a score of 7",
+  ...[7, -1, 2.5, "3", "", null, [3], []].map((score) => ({
+    case: `a score of ${JSON.stringify(score)}`,
     path: "/stats",
-    body: { score: 7, timeZone: LA },
-    location: "body",
+    body: { score, timeZone: LA },
+    location: "body" as const,
     field: "score",
-  },
+  })),
   {
     case: "a short playlist ID",
     path: `/playlist/${SPOTIFY_ID.slice(1)}/dailySong?timeZone=${LA}`,
@@ -242,10 +250,17 @@ test.each<{
     case: "no time zone",
     path: `/playlist/${SPOTIFY_ID}/dailySong`,
     location: "query",
+    field: "timeZone",
   },
   {
     case: "a long playlist ID",
     path: `/playlist/${SPOTIFY_ID}x/allSongs`,
+    location: "params",
+    field: "playlistId",
+  },
+  {
+    case: "a playlist ID that would change the Spotify URL",
+    path: `/playlist/${encodeURIComponent("../search?q=0123456789")}/allSongs`,
     location: "params",
     field: "playlistId",
   },
@@ -285,20 +300,46 @@ test.each<{
     body: JSON.stringify(syncBody),
     headers: { ...SIGNED_IN, "Content-Type": "text/plain" },
     location: "body",
+    field: "main",
   },
 ])("rejects $case on $path", async ({ path, body, headers, location, field }) => {
   const { status, json } = await request(path, body, headers);
 
   expect(status).toBe(400);
-  expect(json.errors).toContainEqual(
-    expect.objectContaining({
-      type: "field",
-      msg: expect.any(String),
-      location,
-      ...(field && { path: field }),
-    }),
-  );
+  expect(json.message).toBe("Invalid request");
+  expect(json.errors).toContainEqual({
+    type: "field",
+    msg: expect.any(String),
+    location,
+    path: field,
+  });
   expectNoServiceCalled();
+});
+
+test("reports every invalid field in every part, without the submitted values", async () => {
+  const { json, text } = await request("/playlist/secret-id/stats", {
+    score: "secret-score",
+    timeZone: "secret-zone",
+  });
+
+  const fields = json.errors.map((e: { location: string; path: string }) => [e.location, e.path]);
+  expect(fields).toEqual([
+    ["params", "playlistId"],
+    ["body", "score"],
+    ["body", "timeZone"],
+  ]);
+  expect(text).not.toContain("secret");
+});
+
+test("stores the valid results of a sync and logs how many it dropped", async () => {
+  const valid = { id: 1, score: 0, hasStarted: true, hasFinished: false, guessList: [] };
+  const body = { main: [valid, { ...valid, score: 7 }], custom: { "bad-key": [valid] } };
+
+  const { status } = await request(`/user/${USER_ID}/post-data`, body, SIGNED_IN);
+
+  expect(status).toBe(201);
+  expect(services.updateUser).toHaveBeenCalledWith(USER_ID, { main: [valid], custom: {} });
+  expect(Logger.warn).toHaveBeenCalledWith(expect.any(String), { userId: USER_ID, invalid: 2 });
 });
 
 test.each([

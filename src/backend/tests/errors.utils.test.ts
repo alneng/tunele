@@ -4,6 +4,7 @@ import { SpotifyApiError } from "spotify-audio-previews";
 import {
   AccessDeniedException,
   HttpException,
+  ValidationException,
   describeError,
   errorHandler,
 } from "@/utils/errors.utils";
@@ -80,6 +81,14 @@ describe("errorHandler", () => {
       kind: "AccessDeniedException",
       error: new AccessDeniedException(401, "Session expired", true),
       body: { message: "Session expired", retry: true },
+    },
+    {
+      kind: "ValidationException",
+      error: new ValidationException([{ type: "field", msg: "Required", location: "body" }]),
+      body: {
+        message: "Invalid request",
+        errors: [{ type: "field", msg: "Required", location: "body" }],
+      },
     },
   ])("passes an $kind status and message through", ({ error, body }) => {
     const { res } = runHandler(error);

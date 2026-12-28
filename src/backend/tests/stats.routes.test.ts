@@ -5,6 +5,7 @@ import { Settings } from "luxon";
 import { repos } from "@/db";
 import customGameRouter from "@/routes/custom-game.routes";
 import mainGameRouter from "@/routes/main-game.routes";
+import { errorHandler } from "@/utils/errors.utils";
 import type { MockRepos } from "@test/helpers/mockRepos";
 
 jest.mock("@/db", () => jest.requireActual("@test/helpers/mockRepos").mockRepos());
@@ -37,6 +38,7 @@ beforeAll((done) => {
   app.use(express.json());
   app.use("/", mainGameRouter);
   app.use("/playlist", customGameRouter);
+  app.use(errorHandler);
   server = app.listen(0, "127.0.0.1", done);
 });
 
