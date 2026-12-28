@@ -52,6 +52,13 @@ export class PlaylistNotFoundException extends HttpException {
   }
 }
 
+/** Spotify served fewer of a playlist's items than its total. */
+export class IncompletePlaylistException extends HttpException {
+  constructor(received: number, total: number) {
+    super(500, `Spotify returned only ${received} of ${total} playlist items, please try again`);
+  }
+}
+
 /** One problem with a request. Names the field but never holds the submitted value. */
 export type RequestIssue = {
   type: "field";

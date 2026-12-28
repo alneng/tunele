@@ -59,7 +59,8 @@ async function fetchFromSpotify(spotifyPlaylistId: string) {
 }
 
 // The app's Spotify client fails with HttpExceptions whose messages are fixed text, such as a
-// private or missing playlist, which the operator needs to read rather than a bare class name.
+// private, missing or incomplete playlist, which the operator needs to read rather than a bare
+// class name.
 function refuseOnHttpError(fetchPlaylist: FetchPlaylist): FetchPlaylist {
   return async (spotifyPlaylistId) => {
     try {
@@ -67,7 +68,9 @@ function refuseOnHttpError(fetchPlaylist: FetchPlaylist): FetchPlaylist {
     } catch (error) {
       const status = (error as { status?: unknown }).status;
       if (error instanceof Error && typeof status === "number") {
-        throw new OperatorError(`Fetching the playlist failed (${status}): ${error.message}`);
+        throw new OperatorError(
+          `Fetching the playlist failed (${status}); nothing was written: ${error.message}`,
+        );
       }
       throw error;
     }

@@ -1,10 +1,14 @@
 import axios from "axios";
 import { RedisService } from "@/lib/redis.service";
 import { spotifyMetrics } from "@/metrics/spotify.metrics";
-import { HttpException, PlaylistNotFoundException } from "@/utils/errors.utils";
+import {
+  HttpException,
+  IncompletePlaylistException,
+  PlaylistNotFoundException,
+} from "@/utils/errors.utils";
 import { CacheKeys } from "@/utils/redis.utils";
 import { fetchPlaylist } from "@/utils/spotify.utils";
-import { spotifyItem } from "@test/fixtures/spotify.fixtures";
+import { missingTrackItem, spotifyItem } from "@test/fixtures/spotify.fixtures";
 
 jest.mock("axios");
 jest.mock("@/lib/logger");
@@ -70,12 +74,30 @@ describe("fetchPlaylist", () => {
     expect(result.tracks).toMatchObject({ items: [first, second, third], total: 3 });
   });
 
-  it("keeps the pages before one that fails", async () => {
-    serve({ [PAGE_3]: new Error("socket hang up") });
+  it.each([
+    { name: "a later page fails", page: new Error("socket hang up") },
+    { name: "the pages end before the total", page: { items: [], next: null } },
+  ])("rejects an incomplete list when $name", async ({ page }) => {
+    serve({ [PAGE_3]: page });
+
+    const error = await fetchPlaylist(PLAYLIST_ID, { fetchAllTracks: true }).catch((e) => e);
+
+    expect(error).toBeInstanceOf(IncompletePlaylistException);
+    expect(error).toMatchObject({ status: 500, message: expect.stringContaining("2 of 3") });
+    expect(recorded().filter(([endpoint]) => endpoint === "playlist")).toEqual([
+      ["playlist", "success"],
+    ]);
+  });
+
+  it("counts removed and local items toward the total", async () => {
+    serve({
+      [PAGE_2]: { items: [missingTrackItem()], next: PAGE_3 },
+      [PAGE_3]: { items: [spotifyItem("local", { isLocal: true })], next: null },
+    });
 
     const result = await fetchPlaylist(PLAYLIST_ID, { fetchAllTracks: true });
 
-    expect(result.tracks).toMatchObject({ items: [first, second], total: 3 });
+    expect(result.tracks.items).toHaveLength(3);
   });
 
   it("requests a token when none is cached, and caches it for less than its lifetime", async () => {

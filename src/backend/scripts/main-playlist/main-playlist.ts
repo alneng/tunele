@@ -7,6 +7,7 @@ import type { SpotifyPlaylist } from "@/schemas/spotify.schemas";
 import { spotifyTrackInputs } from "@/transformers/spotify.transformers";
 import { OperatorError } from "../lib/cli";
 
+/** Must reject rather than return only some of the items: the load replaces the whole list. */
 export type FetchPlaylist = (spotifyPlaylistId: string) => Promise<SpotifyPlaylist>;
 
 export type LoadSummary = {
@@ -65,15 +66,7 @@ export async function loadMainPlaylist(
 ): Promise<LoadSummary> {
   // Fetched before the transaction opens, so a slow Spotify never holds the playlist lock.
   const response = await fetchPlaylist(spotifyPlaylistId);
-  const { items, total } = response.tracks;
-  // A failed page comes back as no items rather than an error, and loading the rest would
-  // silently drop those tracks from the main game.
-  if (items.length < total) {
-    throw new OperatorError(
-      `Spotify returned ${items.length} of ${total} items; nothing was written, try again`,
-    );
-  }
-  const inputs = spotifyTrackInputs(items);
+  const inputs = spotifyTrackInputs(response.tracks.items);
   if (inputs.length === 0) {
     // With no tracks, every daily pick on the main game would fail.
     throw new OperatorError(

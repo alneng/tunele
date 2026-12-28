@@ -1,6 +1,10 @@
 import axios from "axios";
 import qs from "qs";
-import { HttpException, PlaylistNotFoundException } from "@/utils/errors.utils";
+import {
+  HttpException,
+  IncompletePlaylistException,
+  PlaylistNotFoundException,
+} from "@/utils/errors.utils";
 import {
   spotifyPlaylistPageSchema,
   spotifyPlaylistSchema,
@@ -61,6 +65,7 @@ async function fetchAccessToken(): Promise<string> {
  * @param options options for fetching the playlist
  * @param options.fetchAllTracks whether to fetch all tracks in the playlist
  * @returns the playlist, with its items unchecked
+ * @throws IncompletePlaylistException if all tracks were asked for and some are missing
  */
 export async function fetchPlaylist(
   playlistId: string,
@@ -68,6 +73,7 @@ export async function fetchPlaylist(
 ): Promise<SpotifyPlaylist> {
   const token = await fetchAccessToken();
   const end = startTimer();
+  let playlist: SpotifyPlaylist;
   try {
     const response = await axios({
       method: "GET",
@@ -78,14 +84,8 @@ export async function fetchPlaylist(
       url: `https://api.spotify.com/v1/playlists/${playlistId}`,
     });
 
-    const playlist = spotifyPlaylistSchema.parse(response.data);
+    playlist = spotifyPlaylistSchema.parse(response.data);
     spotifyMetrics.recordRequest("playlist", "success", end());
-
-    const { tracks } = playlist;
-    if (options.fetchAllTracks && tracks.next) {
-      tracks.items = tracks.items.concat(await fetchTracks(tracks.next, token));
-    }
-    return playlist;
   } catch (error) {
     spotifyMetrics.recordRequest("playlist", "error", end());
 
@@ -101,6 +101,16 @@ export async function fetchPlaylist(
     });
     throw new HttpException(500, "Failed to fetch playlist");
   }
+
+  if (options.fetchAllTracks) {
+    const { tracks } = playlist;
+    if (tracks.next) tracks.items = tracks.items.concat(await fetchTracks(tracks.next, token));
+    // Spotify's total includes removed tracks and local files, and so do the items.
+    if (tracks.items.length < tracks.total) {
+      throw new IncompletePlaylistException(tracks.items.length, tracks.total);
+    }
+  }
+  return playlist;
 }
 
 /**
@@ -108,7 +118,7 @@ export async function fetchPlaylist(
  *
  * @param nextUrl the url of the next block of Spotify songs
  * @param token a Spotify access token
- * @returns all of the songs in a Spotify playlist
+ * @returns the songs from that block on, stopping at the first block that fails
  */
 async function fetchTracks(nextUrl: string, token: string): Promise<unknown[]> {
   const end = startTimer();
