@@ -1,20 +1,37 @@
 import { withTransaction } from "@/db";
 import type { Playlist } from "@/db/repos/playlists.repo";
+import Logger from "@/lib/logger";
 import { RedisService } from "@/lib/redis.service";
+import type { SpotifyPlaylist } from "@/schemas/spotify.schemas";
 import { spotifyTrackInputs } from "@/transformers/spotify.transformers";
+import { IncompletePlaylistException } from "@/utils/errors.utils";
 import { CacheKeys } from "@/utils/redis.utils";
 import { fetchPlaylist } from "@/utils/spotify.utils";
 
 /**
  * Stores the Spotify playlist's current tracks and snapshot, creating the playlist when `existing`
  * is null. Game history and the latest reset are kept, so tracks played since that reset stay
- * played.
+ * played. When Spotify returns only some of the tracks, `existing` is returned unchanged.
+ *
+ * @throws IncompletePlaylistException if Spotify returns only some of a new playlist's tracks
  */
 export async function refreshPlaylist(
   spotifyPlaylistId: string,
   existing: Playlist | null,
 ): Promise<Playlist> {
-  const response = await fetchPlaylist(spotifyPlaylistId, { fetchAllTracks: true });
+  let response: SpotifyPlaylist;
+  try {
+    response = await fetchPlaylist(spotifyPlaylistId, { fetchAllTracks: true });
+  } catch (error) {
+    if (!(error instanceof IncompletePlaylistException)) throw error;
+    Logger.warn("Did not store an incomplete Spotify playlist", {
+      spotifyPlaylistId,
+      playlistId: existing?.id,
+    });
+    if (!existing) throw error;
+    // The old snapshot ID stays with the old tracks, so a later request tries the refresh again.
+    return existing;
+  }
   const inputs = spotifyTrackInputs(response.tracks.items);
   const snapshotId = response.snapshot_id;
 
