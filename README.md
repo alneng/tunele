@@ -8,7 +8,7 @@ A Heardle clone after the game shut down on May 5th, 2023
 | --------- | ------------------------------ | --------------- |
 | Frontend  | React + Vite + Tailwind        | `src/frontend/` |
 | Backend   | Node.js + Express + TypeScript | `src/backend/`  |
-| Database  | Firebase Firestore             | Cloud           |
+| Database  | Postgres (Neon)                | Cloud / Docker  |
 | Cache     | Redis                          | k8s / Docker    |
 | Auth      | Google OAuth 2.0               | Cloud           |
 
@@ -24,7 +24,7 @@ A Heardle clone after the game shut down on May 5th, 2023
 
 2. **External Services**
    - [Spotify Developer App](https://developer.spotify.com/dashboard)
-   - [Firebase Project with Firestore](https://firebase.google.com/docs/firestore/quickstart)
+   - [Neon](https://neon.com/docs/introduction) Postgres project, for deployed environments only; local development uses the Docker Postgres
    - [Google Cloud OAuth Credentials](https://developers.google.com/identity/protocols/oauth2)
 
 ### Setup
@@ -60,7 +60,7 @@ A Heardle clone after the game shut down on May 5th, 2023
    yarn dev
    ```
 
-   This starts Redis (via Docker), the backend API with hot reload, and the frontend — all in one command.
+   This starts Redis and Postgres (via Docker), the backend API with hot reload, and the frontend, all in one command. A fresh Postgres is empty: once it runs, apply the schema with `yarn workspace backend db:migrate` (see "Database migrations" in `src/backend/README.md`).
 
 5. **Access the app** at http://localhost:5173
 
@@ -68,24 +68,23 @@ A Heardle clone after the game shut down on May 5th, 2023
 
 ### Backend (`src/backend/.env`)
 
-| Variable                       | Description                                  |
-| ------------------------------ | -------------------------------------------- |
-| `PORT`                         | Server port (default: 7600)                  |
-| `CORS_OPTIONS`                 | CORS configuration JSON                      |
-| `COOKIE_SETTINGS`              | Cookie configuration JSON                    |
-| `SPOTIFY_CLIENT_KEY`           | Base64 encoded `client_id:client_secret`     |
-| `FIREBASE_SERVICE_ACCOUNT_KEY` | Firebase service account JSON (inline)       |
-| `GOOGLE_OAUTH_CLIENT_ID`       | Google OAuth 2.0 client ID                   |
-| `GOOGLE_OAUTH_CLIENT_SECRET`   | Google OAuth 2.0 client secret               |
-| `REDIRECT_URI`                 | OAuth redirect URI                           |
-| `SESSION_ENCRYPTION_KEY`       | Session encryption key                       |
-| `SESSION_TTL_SECONDS`          | Session TTL in seconds (default: 7 days)     |
-| `REDIS_URL`                    | Redis connection URL                         |
-| `REDIS_PASSWORD`               | Redis password (required in production)      |
-| `DATABASE_URL`                 | Postgres URL for the app (Neon: pooled)      |
-| `DATABASE_DIRECT_URL`          | Postgres URL for migrations (Neon: direct)   |
-| `NEON_API_KEY` (optional)      | Neon API key for usage gauges (prod only)    |
-| `NEON_PROJECT_ID` (optional)   | Neon project ID for usage gauges (prod only) |
+| Variable                     | Description                                  |
+| ---------------------------- | -------------------------------------------- |
+| `PORT`                       | Server port (default: 7600)                  |
+| `CORS_OPTIONS`               | CORS configuration JSON                      |
+| `COOKIE_SETTINGS`            | Cookie configuration JSON                    |
+| `SPOTIFY_CLIENT_KEY`         | Base64 encoded `client_id:client_secret`     |
+| `GOOGLE_OAUTH_CLIENT_ID`     | Google OAuth 2.0 client ID                   |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | Google OAuth 2.0 client secret               |
+| `REDIRECT_URI`               | OAuth redirect URI                           |
+| `SESSION_ENCRYPTION_KEY`     | Session encryption key                       |
+| `SESSION_TTL_SECONDS`        | Session TTL in seconds (default: 7 days)     |
+| `REDIS_URL`                  | Redis connection URL                         |
+| `REDIS_PASSWORD`             | Redis password (required in production)      |
+| `DATABASE_URL`               | Postgres URL for the app (Neon: pooled)      |
+| `DATABASE_DIRECT_URL`        | Postgres URL for migrations (Neon: direct)   |
+| `NEON_API_KEY` (optional)    | Neon API key for usage gauges (prod only)    |
+| `NEON_PROJECT_ID` (optional) | Neon project ID for usage gauges (prod only) |
 
 ### Backend - Observability (`src/backend/.env`)
 

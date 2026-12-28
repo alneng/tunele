@@ -22,21 +22,6 @@ export interface SessionData {
 }
 
 /**
- * Session data as stored in Firestore (with serialized dates)
- */
-export interface FirestoreSessionData {
-  sessionId: string;
-  userId: string;
-  email: string;
-  name: string;
-  googleRefreshToken: string; // Encrypted
-  createdAt: string; // ISO timestamp
-  expiresAt: string; // ISO timestamp
-  lastAccessed: string; // ISO timestamp
-  metadata?: RequestMetadata;
-}
-
-/**
  * User identity extracted from ID token
  */
 export interface UserIdentity {

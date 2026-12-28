@@ -1,7 +1,7 @@
 import type { GameWithTrack } from "@/db/repos/games.repo";
 import { GameTrack } from "@/types";
 
-/** Picks the API fields, so a cached value written with extra fields still returns the API shape. */
+/** Picks the API fields, so a value cached by an earlier release with extra fields still returns the API shape. */
 export const gameTrackTransformer = (gameTrack: GameTrack): GameTrack => {
   return {
     song: gameTrack.song,
