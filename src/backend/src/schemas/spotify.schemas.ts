@@ -29,8 +29,9 @@ const catalogTrackSchema = z.object({
   is_local: z.literal(false).optional(),
   id: z.string(),
   name: z.string(),
-  artists: z.array(z.object({ name: z.string() })),
-  album: z.object({ images: z.array(z.object({ url: z.string() })) }),
+  // Null for a podcast episode, whose show is the album.
+  artists: z.array(z.object({ name: z.string().nullable() })),
+  album: z.object({ name: z.string(), images: z.array(z.object({ url: z.string() })) }),
   external_urls: z.object({ spotify: z.string() }),
   preview_url: z.string().nullish(),
 });

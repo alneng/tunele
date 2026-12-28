@@ -20,7 +20,8 @@ export function spotifyTrackInputs(items: unknown[]): TrackInput[] {
       spotifyId: stripNul(track.id),
       spotifyExternalUrl: stripNul(track.external_urls.spotify),
       song: stripNul(track.name),
-      artists: track.artists.map((artist) => stripNul(artist.name)),
+      // An episode is credited to its show: players can only find songs that have an artist.
+      artists: track.artists.map((artist) => stripNul(artist.name ?? track.album.name)),
       albumCover: albumCover ? stripNul(albumCover) : ALBUM_PLACEHOLDER,
       previewUrl: track.preview_url ? stripNul(track.preview_url) : null,
     });

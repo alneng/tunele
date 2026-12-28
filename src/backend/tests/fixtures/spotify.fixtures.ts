@@ -13,14 +13,18 @@ type ItemOptions = {
 export function spotifyItem(spotifyId: string, options: ItemOptions = {}): SpotifyPlaylistItem {
   if (options.isLocal) return { track: { is_local: true } };
   const type = options.type ?? "track";
+  const artists = options.artists ?? [type === "episode" ? null : "Artist"];
   const albumCover =
     options.albumCover === undefined ? `https://i.scdn.co/image/${spotifyId}` : options.albumCover;
   const track = {
     id: spotifyId,
     is_local: false as const,
     name: options.song ?? `Song ${spotifyId}`,
-    artists: (options.artists ?? ["Artist"]).map((name) => ({ name })),
-    album: { images: albumCover ? [{ url: albumCover }] : [] },
+    artists: artists.map((name) => ({ name })),
+    album: {
+      name: type === "episode" ? "Show" : "Album",
+      images: albumCover ? [{ url: albumCover }] : [],
+    },
     external_urls: { spotify: `https://open.spotify.com/${type}/${spotifyId}` },
     preview_url:
       options.previewUrl === undefined
