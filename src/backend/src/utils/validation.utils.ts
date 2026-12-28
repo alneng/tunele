@@ -1,9 +1,9 @@
 import { Request, Response, NextFunction } from "express";
 import { body, ValidationChain, validationResult } from "express-validator";
-import { DateTime } from "luxon";
 import { z } from "zod";
 import Logger from "@/lib/logger";
 import type { GameResult, SavedGameData } from "@/types/game.types";
+import { isValidTimeZone } from "@/utils/date.utils";
 
 export const validateInputs = (req: Request, res: Response, next: NextFunction) => {
   const errors = validationResult(req);
@@ -35,7 +35,7 @@ export function isValidPlaylistId(validationObject: ValidationChain) {
 export function isValidTimezone(location: "query" | "body") {
   return function (req: Request, res: Response, next: NextFunction) {
     const { timeZone } = req[location];
-    if (typeof timeZone !== "string" || !DateTime.local().setZone(timeZone).isValid) {
+    if (typeof timeZone !== "string" || !isValidTimeZone(timeZone)) {
       return res.status(400).json({
         errors: [{ type: "field", msg: "Invalid timeZone", location }],
       });

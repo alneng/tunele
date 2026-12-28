@@ -1,14 +1,13 @@
 import { Request, Response, NextFunction } from "express";
-import { DateTime } from "luxon";
 import CustomGameService from "@/services/custom-game.services";
+import { localDateIn } from "@/utils/date.utils";
 
 export default class CustomGameController {
   static async getDailySong(req: Request, res: Response, next: NextFunction) {
     try {
       const playlistId = req.params.playlistId;
       const timeZone = req.query.timeZone;
-      const now = DateTime.local().setZone(timeZone as string);
-      const localDate = now.toFormat("yyyy-MM-dd");
+      const localDate = localDateIn(timeZone as string);
       const refreshFlag = req.query.r === "1";
 
       const dailySong = await CustomGameService.getDailySong(playlistId, localDate, refreshFlag);
@@ -33,8 +32,7 @@ export default class CustomGameController {
     try {
       const playlistId = req.params.playlistId;
       const { score, timeZone } = req.body;
-      const now = DateTime.local().setZone(timeZone);
-      const localDate = now.toFormat("yyyy-MM-dd");
+      const localDate = localDateIn(timeZone);
 
       const status = await CustomGameService.postStats(playlistId, localDate, score);
       return res.status(200).json(status);
