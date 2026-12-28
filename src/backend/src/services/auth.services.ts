@@ -1,14 +1,14 @@
 import axios, { AxiosResponse } from "axios";
 import qs from "qs";
 import { LoginTicket, OAuth2Client } from "google-auth-library";
-import { HttpException } from "@/utils/errors.utils";
+import { describeError, HttpException } from "@/utils/errors.utils";
 import config from "@/config";
 import Logger from "@/lib/logger";
 import { SessionService } from "@/lib/session.service";
 import { storeOIDCState, consumeOIDCState, validateNonce } from "@/utils/oidc.utils";
 import { UserIdentity, RequestMetadata } from "@/types/session.types";
 import { repos } from "@/db";
-import { GoogleTokenResponse } from "@/types/google-api.types";
+import { googleTokenResponseSchema } from "@/schemas/google.schemas";
 
 export default class AuthService {
   static get authClientCredentials() {
@@ -91,7 +91,7 @@ export default class AuthService {
       redirect_uri: config.googleOAuth.redirectUri,
     };
 
-    let tokenResponse: AxiosResponse<GoogleTokenResponse>;
+    let tokenResponse: AxiosResponse<unknown>;
     try {
       tokenResponse = await axios.post(
         "https://oauth2.googleapis.com/token",
@@ -107,15 +107,16 @@ export default class AuthService {
       throw new HttpException(401, "Failed to exchange authorization code");
     }
 
-    const { id_token, refresh_token } = tokenResponse.data;
-
-    if (!id_token) {
-      Logger.error("No ID token in response", {
+    const tokens = googleTokenResponseSchema.safeParse(tokenResponse.data);
+    if (!tokens.success) {
+      Logger.error("No usable ID token in response", {
+        error: describeError(tokens.error),
         method: AuthService.authenticateWithCode.name,
         requestMetadata: metadata,
       });
       throw new HttpException(401, "No ID token received");
     }
+    const { id_token, refresh_token } = tokens.data;
 
     // Verify ID token and extract claims
     let ticket: LoginTicket;

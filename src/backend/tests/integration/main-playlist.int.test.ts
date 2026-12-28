@@ -6,7 +6,7 @@ import { runLoad, runReset } from "../../scripts/main-playlist/cli";
 import { loadMainPlaylist, resetMainPlaylist } from "../../scripts/main-playlist/main-playlist";
 import { eligiblePositionsQuery, PlaylistsRepo } from "@/db/repos/playlists.repo";
 import { gamePlays, games, playlistResets, playlists, playlistTracks, tracks } from "@/db/schema";
-import type { PlaylistTrackObject, SpotifyPlaylistObject } from "@/types";
+import type { SpotifyPlaylistItem } from "@/schemas/spotify.schemas";
 import { countRows, getTestDb, waitUntilBlockedBy } from "@test/helpers/pg";
 import { setupMainPlaylist } from "@test/helpers/setupMainPlaylist";
 import { makeGame, makeGamePlay } from "@test/factories/games";
@@ -17,11 +17,11 @@ import { missingTrackItem, spotifyItem, spotifyPlaylist } from "@test/fixtures/s
 
 const SPOTIFY_PLAYLIST_ID = "37i9dQZF1DXcBWIGoYBM5M";
 
-function fakeSpotify(items: PlaylistTrackObject[]) {
+function fakeSpotify(items: SpotifyPlaylistItem[]) {
   return jest.fn(async () => spotifyPlaylist("snapshot", items));
 }
 
-function load(items: PlaylistTrackObject[]) {
+function load(items: SpotifyPlaylistItem[]) {
   return loadMainPlaylist(getTestDb(), SPOTIFY_PLAYLIST_ID, fakeSpotify(items));
 }
 
@@ -184,7 +184,7 @@ describe("loadMainPlaylist", () => {
       response: {
         ...spotifyPlaylist("snapshot", [spotifyItem("trackX")]),
         tracks: { items: [spotifyItem("trackX")], next: null, total: 2 },
-      } as unknown as SpotifyPlaylistObject,
+      },
       message: "Spotify returned 1 of 2 items",
     },
   ])("writes nothing when the Spotify playlist $case", async ({ response, message }) => {

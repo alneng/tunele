@@ -1,7 +1,12 @@
 import axios from "axios";
 import qs from "qs";
 import { HttpException, PlaylistNotFoundException } from "@/utils/errors.utils";
-import { SpotifyPlaylistObject, PlaylistTrackObject } from "@/types";
+import {
+  spotifyPlaylistPageSchema,
+  spotifyPlaylistSchema,
+  spotifyTokenResponseSchema,
+  type SpotifyPlaylist,
+} from "@/schemas/spotify.schemas";
 import config from "@/config";
 import Logger from "@/lib/logger";
 import { RedisService } from "@/lib/redis.service";
@@ -30,7 +35,7 @@ async function fetchAccessToken(): Promise<string> {
       url: "https://accounts.spotify.com/api/token",
     };
     const response = await axios(options);
-    const { access_token, expires_in } = response.data;
+    const { access_token, expires_in } = spotifyTokenResponseSchema.parse(response.data);
 
     spotifyMetrics.recordRequest("token", "success", end());
 
@@ -55,12 +60,12 @@ async function fetchAccessToken(): Promise<string> {
  * @param playlistId the id of the playlist
  * @param options options for fetching the playlist
  * @param options.fetchAllTracks whether to fetch all tracks in the playlist
- * @returns the Spotify playlist object
+ * @returns the playlist, with its items unchecked
  */
 export async function fetchPlaylist(
   playlistId: string,
   options: { fetchAllTracks: boolean } = { fetchAllTracks: false },
-): Promise<SpotifyPlaylistObject> {
+): Promise<SpotifyPlaylist> {
   const token = await fetchAccessToken();
   const end = startTimer();
   try {
@@ -73,13 +78,14 @@ export async function fetchPlaylist(
       url: `https://api.spotify.com/v1/playlists/${playlistId}`,
     });
 
+    const playlist = spotifyPlaylistSchema.parse(response.data);
     spotifyMetrics.recordRequest("playlist", "success", end());
 
-    const data = response.data;
-    if (options.fetchAllTracks && data.tracks.next) {
-      data.tracks.items = data.tracks.items.concat(await fetchTracks(data.tracks.next, token));
+    const { tracks } = playlist;
+    if (options.fetchAllTracks && tracks.next) {
+      tracks.items = tracks.items.concat(await fetchTracks(tracks.next, token));
     }
-    return data;
+    return playlist;
   } catch (error) {
     spotifyMetrics.recordRequest("playlist", "error", end());
 
@@ -104,7 +110,7 @@ export async function fetchPlaylist(
  * @param token a Spotify access token
  * @returns all of the songs in a Spotify playlist
  */
-async function fetchTracks(nextUrl: string, token: string): Promise<PlaylistTrackObject[]> {
+async function fetchTracks(nextUrl: string, token: string): Promise<unknown[]> {
   const end = startTimer();
   try {
     const response = await axios({
@@ -116,13 +122,10 @@ async function fetchTracks(nextUrl: string, token: string): Promise<PlaylistTrac
       url: nextUrl,
     });
 
+    const { items, next } = spotifyPlaylistPageSchema.parse(response.data);
     spotifyMetrics.recordRequest("tracks", "success", end());
 
-    let items = response.data.items;
-    if (response.data.next) {
-      items = items.concat(await fetchTracks(response.data.next, token));
-    }
-    return items;
+    return next ? items.concat(await fetchTracks(next, token)) : items;
   } catch (error) {
     spotifyMetrics.recordRequest("tracks", "error", end());
 

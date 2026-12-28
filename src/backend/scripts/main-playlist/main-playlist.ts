@@ -3,11 +3,11 @@ import { excluded } from "@/db/batch";
 import { lockPlaylist } from "@/db/repos/playlists.repo";
 import { buildRepos, type DbExecutor, type Repos } from "@/db/registry";
 import { playlistResets, playlists, playlistTracks, tracks } from "@/db/schema";
+import type { SpotifyPlaylist } from "@/schemas/spotify.schemas";
 import { spotifyTrackInputs } from "@/transformers/spotify.transformers";
-import type { SpotifyPlaylistObject } from "@/types";
 import { OperatorError } from "../lib/cli";
 
-export type FetchPlaylist = (spotifyPlaylistId: string) => Promise<SpotifyPlaylistObject>;
+export type FetchPlaylist = (spotifyPlaylistId: string) => Promise<SpotifyPlaylist>;
 
 export type LoadSummary = {
   playlistId: number;

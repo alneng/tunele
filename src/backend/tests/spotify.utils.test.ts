@@ -1,7 +1,7 @@
 import axios from "axios";
 import { RedisService } from "@/lib/redis.service";
 import { spotifyMetrics } from "@/metrics/spotify.metrics";
-import { PlaylistNotFoundException } from "@/utils/errors.utils";
+import { HttpException, PlaylistNotFoundException } from "@/utils/errors.utils";
 import { CacheKeys } from "@/utils/redis.utils";
 import { fetchPlaylist } from "@/utils/spotify.utils";
 import { spotifyItem } from "@test/fixtures/spotify.fixtures";
@@ -93,6 +93,26 @@ describe("fetchPlaylist", () => {
       "fresh-token",
       3540,
     );
+  });
+
+  it.each([
+    { name: "token", url: TOKEN_URL, body: { access_token: "fresh-token" } },
+    { name: "playlist", url: PLAYLIST_URL, body: { ...playlist, snapshot_id: undefined } },
+  ])("fails with a 500 and one error metric when the $name response is malformed", async (c) => {
+    mockRedis.getString.mockResolvedValue(null);
+    serve({ [c.url]: c.body });
+
+    const error = await fetchPlaylist(PLAYLIST_ID).catch((e) => e);
+
+    expect(error).toBeInstanceOf(HttpException);
+    expect(error.status).toBe(500);
+    expect(recorded().filter(([endpoint]) => endpoint === c.name)).toEqual([[c.name, "error"]]);
+  });
+
+  it("accepts an unusable item, which matters only once it is stored", async () => {
+    serve({ [PLAYLIST_URL]: { ...playlist, tracks: { items: [{ track: {} }], total: 1 } } });
+
+    await expect(fetchPlaylist(PLAYLIST_ID)).resolves.toMatchObject({ snapshot_id: "snap-1" });
   });
 
   it("reports a playlist that Spotify does not find", async () => {

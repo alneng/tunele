@@ -1,4 +1,4 @@
-import type { PlaylistTrackObject, SpotifyPlaylistObject, TrackObject } from "@/types";
+import type { SpotifyPlaylist, SpotifyPlaylistItem } from "@/schemas/spotify.schemas";
 
 type ItemOptions = {
   song?: string;
@@ -10,37 +10,37 @@ type ItemOptions = {
 };
 
 /** A playlist item carrying only the fields the app reads. */
-export function spotifyItem(spotifyId: string, options: ItemOptions = {}): PlaylistTrackObject {
+export function spotifyItem(spotifyId: string, options: ItemOptions = {}): SpotifyPlaylistItem {
+  if (options.isLocal) return { track: { is_local: true } };
   const type = options.type ?? "track";
   const albumCover =
     options.albumCover === undefined ? `https://i.scdn.co/image/${spotifyId}` : options.albumCover;
   const track = {
     id: spotifyId,
-    type,
-    is_local: options.isLocal ?? false,
+    is_local: false as const,
     name: options.song ?? `Song ${spotifyId}`,
     artists: (options.artists ?? ["Artist"]).map((name) => ({ name })),
-    album: { images: albumCover ? [{ url: albumCover, height: 640, width: 640 }] : [] },
+    album: { images: albumCover ? [{ url: albumCover }] : [] },
     external_urls: { spotify: `https://open.spotify.com/${type}/${spotifyId}` },
     preview_url:
       options.previewUrl === undefined
         ? `https://p.scdn.co/mp3-preview/${spotifyId}`
         : options.previewUrl,
-  } as unknown as TrackObject;
-  return { is_local: track.is_local, track } as PlaylistTrackObject;
+  };
+  return { track };
 }
 
 /** An item whose track Spotify no longer returns. */
-export function missingTrackItem(): PlaylistTrackObject {
-  return { is_local: false, track: null } as unknown as PlaylistTrackObject;
+export function missingTrackItem(): SpotifyPlaylistItem {
+  return { track: null };
 }
 
 export function spotifyPlaylist(
   snapshotId: string,
-  items: PlaylistTrackObject[] = [],
-): SpotifyPlaylistObject {
+  items: SpotifyPlaylistItem[] = [],
+): SpotifyPlaylist {
   return {
     snapshot_id: snapshotId,
     tracks: { items, next: null, total: items.length },
-  } as unknown as SpotifyPlaylistObject;
+  };
 }
