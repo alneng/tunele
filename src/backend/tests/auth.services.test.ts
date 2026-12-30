@@ -1,5 +1,6 @@
 import axios from "axios";
 import AuthService from "@/services/auth.services";
+import Logger from "@/lib/logger";
 import { SessionService } from "@/lib/session.service";
 import { consumeOIDCState } from "@/utils/oidc.utils";
 import { repos } from "@/db";
@@ -56,5 +57,22 @@ describe("AuthService.authenticateWithCode", () => {
     expect(mockedRepos.users.upsert.mock.invocationCallOrder[0]).toBeLessThan(
       jest.mocked(SessionService.createSession).mock.invocationCallOrder[0],
     );
+  });
+
+  it.each([
+    { case: "no ID token", data: { refresh_token: "secret" } },
+    { case: "an ID token that is not a string", data: { id_token: ["secret"] } },
+    { case: "no JSON object", data: "secret" },
+  ])("rejects a token response with $case and logs none of it", async ({ data }) => {
+    jest.mocked(axios.post).mockResolvedValue({ data });
+
+    await expect(
+      AuthService.authenticateWithCode("code", TEST_STATE, TEST_NONCE, "verifier"),
+    ).rejects.toMatchObject({ status: 401, message: "No ID token received" });
+
+    expect(mockVerifyIdToken).not.toHaveBeenCalled();
+    expect(SessionService.createSession).not.toHaveBeenCalled();
+    expect(Logger.error).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(jest.mocked(Logger.error).mock.calls)).not.toContain("secret");
   });
 });

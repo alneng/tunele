@@ -3,7 +3,9 @@ import AuthService from "@/services/auth.services";
 import { SessionService } from "@/lib/session.service";
 import config from "@/config";
 import Logger from "@/lib/logger";
+import { initiateOIDCBodySchema, oidcCallbackBodySchema } from "@/schemas/auth.schemas";
 import { getRequestMetadata } from "@/utils/request.utils";
+import { parseRequest } from "@/utils/validation.utils";
 
 export default class AuthController {
   /**
@@ -12,9 +14,9 @@ export default class AuthController {
    */
   static async initiateOIDC(req: Request, res: Response, next: NextFunction) {
     try {
-      const { state, nonce } = req.body;
+      const { body } = parseRequest(req, { body: initiateOIDCBodySchema });
 
-      await AuthService.initiateOIDCFlow(state, nonce, getRequestMetadata(req));
+      await AuthService.initiateOIDCFlow(body.state, body.nonce, getRequestMetadata(req));
 
       return res.status(200).json({ success: true });
     } catch (error) {
@@ -28,13 +30,13 @@ export default class AuthController {
    */
   static async authenticate(req: Request, res: Response, next: NextFunction) {
     try {
-      const { code, state, nonce, code_verifier } = req.body;
+      const { body } = parseRequest(req, { body: oidcCallbackBodySchema });
 
       const { sessionId, expiresIn } = await AuthService.authenticateWithCode(
-        code,
-        state,
-        nonce,
-        code_verifier,
+        body.code,
+        body.state,
+        body.nonce,
+        body.code_verifier,
         getRequestMetadata(req),
       );
 

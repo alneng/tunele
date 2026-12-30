@@ -1,6 +1,9 @@
 import { Request, Response, NextFunction } from "express";
+import Logger from "@/lib/logger";
+import { savedGameDataBodySchema, userParamsSchema } from "@/schemas/user-data.schemas";
 import UserService from "@/services/user.services";
 import { verifySessionForUserId } from "@/utils/auth.utils";
+import { parseRequest } from "@/utils/validation.utils";
 
 export default class UserController {
   /**
@@ -8,7 +11,9 @@ export default class UserController {
    */
   static async getUserData(req: Request, res: Response, next: NextFunction) {
     try {
-      const userId = req.params.id;
+      const {
+        params: { id: userId },
+      } = parseRequest(req, { params: userParamsSchema });
       const session = req.session!; // Session is guaranteed to be present by requireAuth middleware
       await verifySessionForUserId(session, userId);
 
@@ -24,13 +29,16 @@ export default class UserController {
    */
   static async updateUserData(req: Request, res: Response, next: NextFunction) {
     try {
-      const userId = req.params.id;
+      const {
+        params: { id: userId },
+        body: { data, invalid },
+      } = parseRequest(req, { params: userParamsSchema, body: savedGameDataBodySchema });
       const session = req.session!; // Session is guaranteed to be present by requireAuth middleware
-      const bodyData = req.body;
 
       await verifySessionForUserId(session, userId);
+      if (invalid > 0) Logger.warn("Dropped invalid synced results", { userId, invalid });
 
-      const { status, message } = await UserService.updateUserData(userId, bodyData);
+      const { status, message } = await UserService.updateUserData(userId, data);
       return res.status(status).json(message);
     } catch (error) {
       next(error);

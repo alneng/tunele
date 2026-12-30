@@ -27,7 +27,6 @@
     "drizzle-orm": "^0.45.4",
     "express": "^4.20.0",
     "express-rate-limit": "^7.5.0",
-    "express-validator": "^7.0.1",
     "google-auth-library": "^9.1.0",
     "helmet": "^8.0.0",
     "luxon": "^3.3.0",

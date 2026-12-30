@@ -1,8 +1,5 @@
-import type { NextFunction, Request, Response } from "express";
-import Logger from "@/lib/logger";
-import { validateSavedGameData } from "@/utils/validation.utils";
+import { savedGameDataBodySchema } from "@/schemas/user-data.schemas";
 
-const USER_ID = "123456789012345678901";
 const PLAYLIST_ID = "37i9dQZF1DXcBWIGoYBM5M";
 
 const skipped = {
@@ -42,15 +39,6 @@ function validBody() {
 type Body = ReturnType<typeof validBody>;
 type Result = Body["main"][number];
 
-function run(body: unknown) {
-  const req = { body, params: { id: USER_ID } } as unknown as Request;
-  const json = jest.fn();
-  const res = { status: jest.fn(() => ({ json })) } as unknown as Response;
-  const next = jest.fn() as NextFunction;
-  validateSavedGameData(req, res, next);
-  return { req, res, json, next };
-}
-
 const withMain = (b: Body, index: number, result: unknown) => ({
   ...b,
   main: b.main.map((r, i) => (i === index ? result : r)),
@@ -58,13 +46,7 @@ const withMain = (b: Body, index: number, result: unknown) => ({
 const withGuess = (b: Body, guess: unknown) =>
   withMain(b, 1, { ...b.main[1], guessList: [skipped, guess] });
 
-describe("validateSavedGameData", () => {
-  let warn: jest.SpyInstance;
-  beforeEach(() => {
-    warn = jest.spyOn(Logger, "warn").mockImplementation(() => Logger);
-  });
-  afterEach(() => warn.mockRestore());
-
+describe("savedGameDataBodySchema", () => {
   it.each<{ case: string; edit: (body: Body) => unknown }>([
     { case: "a complete body", edit: (b) => b },
     { case: "no results at all", edit: () => ({ main: [], custom: {} }) },
@@ -79,12 +61,8 @@ describe("validateSavedGameData", () => {
     },
   ])("passes $case through", ({ edit }) => {
     const body = edit(validBody());
-    const { req, res, next } = run(body);
 
-    expect(res.status).not.toHaveBeenCalled();
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(req.body).toEqual(body);
-    expect(warn).not.toHaveBeenCalled();
+    expect(savedGameDataBodySchema.parse(body)).toStrictEqual({ data: body, invalid: 0 });
   });
 
   it("strips keys the schema does not know at every level", () => {
@@ -101,12 +79,9 @@ describe("validateSavedGameData", () => {
       ],
     };
 
-    const { req, next } = run(tampered);
-
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(req.body).toStrictEqual({
-      main: [{ ...body.main[1], guessList: [correct] }],
-      custom: body.custom,
+    expect(savedGameDataBodySchema.parse(tampered)).toStrictEqual({
+      data: { main: [{ ...body.main[1], guessList: [correct] }], custom: body.custom },
+      invalid: 0,
     });
   });
 
@@ -175,15 +150,12 @@ describe("validateSavedGameData", () => {
     { case: "a non-object result", index: 2, result: () => "result" },
   ])("drops a result with $case and keeps the rest", ({ index, result }) => {
     const body = validBody();
-    const { req, res, next } = run(withMain(body, index, result(body.main[index])));
+    const edited = withMain(body, index, result(body.main[index]));
 
-    expect(res.status).not.toHaveBeenCalled();
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(req.body).toStrictEqual({
-      main: body.main.filter((_, i) => i !== index),
-      custom: body.custom,
+    expect(savedGameDataBodySchema.parse(edited)).toStrictEqual({
+      data: { main: body.main.filter((_, i) => i !== index), custom: body.custom },
+      invalid: 1,
     });
-    expect(warn).toHaveBeenCalledWith(expect.any(String), { userId: USER_ID, invalid: 1 });
   });
 
   it.each<{
@@ -212,11 +184,12 @@ describe("validateSavedGameData", () => {
     },
   ])("drops a playlist with $case and keeps the rest", ({ custom, kept, invalid }) => {
     const body = validBody();
-    const { req, next } = run({ ...body, custom: { ...body.custom, ...custom } });
+    const edited = { ...body, custom: { ...body.custom, ...custom } };
 
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(req.body).toStrictEqual({ main: body.main, custom: { ...body.custom, ...kept } });
-    expect(warn).toHaveBeenCalledWith(expect.any(String), { userId: USER_ID, invalid });
+    expect(savedGameDataBodySchema.parse(edited)).toStrictEqual({
+      data: { main: body.main, custom: { ...body.custom, ...kept } },
+      invalid,
+    });
   });
 
   it.each<{ case: string; path?: string; body: unknown }>([
@@ -225,19 +198,9 @@ describe("validateSavedGameData", () => {
     { case: "a missing custom", path: "custom", body: { main: [] } },
     { case: "a main that is not an array", path: "main", body: { main: {}, custom: {} } },
     { case: "a custom that is not an object", path: "custom", body: { main: [], custom: [] } },
-  ])("responds 400 for $case without echoing values", ({ path, body }) => {
-    const { res, json, next } = run(body);
+  ])("rejects $case", ({ path, body }) => {
+    const { error } = savedGameDataBodySchema.safeParse(body);
 
-    expect(next).not.toHaveBeenCalled();
-    expect(res.status).toHaveBeenCalledWith(400);
-    const { errors } = json.mock.calls[0][0];
-    expect(errors.length).toBeGreaterThan(0);
-    for (const error of errors) {
-      expect(Object.keys(error).sort()).toEqual(
-        "path" in error ? ["location", "msg", "path", "type"] : ["location", "msg", "type"],
-      );
-      expect(error).toMatchObject({ type: "field", location: "body", msg: expect.any(String) });
-    }
-    if (path) expect(errors.map((e: { path?: string }) => e.path)).toContain(path);
+    expect(error?.issues.map((issue) => issue.path)).toContainEqual(path ? [path] : []);
   });
 });

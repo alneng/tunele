@@ -1,15 +1,15 @@
 import { Request, Response, NextFunction } from "express";
-import { DateTime } from "luxon";
 import MainGameService from "@/services/main-game.services";
+import { dailySongQuerySchema, statsBodySchema } from "@/schemas/game.schemas";
+import { localDateIn } from "@/utils/date.utils";
+import { parseRequest } from "@/utils/validation.utils";
 
 export default class MainGameController {
   static async getDailySong(req: Request, res: Response, next: NextFunction) {
     try {
-      const timeZone = req.query.timeZone;
-      const now = DateTime.local().setZone(timeZone as string);
-      const localDate = now.toFormat("yyyy-MM-dd");
+      const { query } = parseRequest(req, { query: dailySongQuerySchema });
 
-      const dailySong = await MainGameService.getDailySong(localDate);
+      const dailySong = await MainGameService.getDailySong(localDateIn(query.timeZone));
       return res.status(200).json(dailySong);
     } catch (error) {
       next(error);
@@ -27,11 +27,9 @@ export default class MainGameController {
 
   static async postStats(req: Request, res: Response, next: NextFunction) {
     try {
-      const { score, timeZone } = req.body;
-      const now = DateTime.local().setZone(timeZone);
-      const localDate = now.toFormat("yyyy-MM-dd");
+      const { body } = parseRequest(req, { body: statsBodySchema });
 
-      const status = await MainGameService.postStats(localDate, score);
+      const status = await MainGameService.postStats(localDateIn(body.timeZone), body.score);
       return res.status(200).json(status);
     } catch (error) {
       next(error);

@@ -181,7 +181,7 @@ describe("refreshPlaylist", () => {
         spotifyId: "episode",
         spotifyExternalUrl: "https://open.spotify.com/episode/episode",
         song: "Song episode",
-        artists: ["Artist"],
+        artists: ["Show"],
         albumCover: "https://i.scdn.co/image/episode",
         previewUrl: null,
       },

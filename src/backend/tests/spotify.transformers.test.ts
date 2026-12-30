@@ -30,7 +30,7 @@ describe("spotifyTrackInputs", () => {
         spotifyId: "episode",
         spotifyExternalUrl: "https://open.spotify.com/episode/episode",
         song: "Song episode",
-        artists: ["Artist"],
+        artists: ["Show"],
         albumCover: "https://i.scdn.co/image/episode",
         previewUrl: null,
       },
@@ -59,5 +59,26 @@ describe("spotifyTrackInputs", () => {
         previewUrl: "https://p.scdn.co/mp3-preview/trackA",
       },
     ]);
+  });
+
+  it("accepts the items Spotify sends without the usual track fields", () => {
+    const localFile = { is_local: true, id: null, name: "Demo", external_urls: {}, uri: "x" };
+    const { is_local: _, ...episode } = spotifyItem("episode").track as { is_local?: boolean };
+
+    const inputs = spotifyTrackInputs([
+      { is_local: true, track: localFile },
+      { is_local: false, track: episode },
+    ]);
+
+    expect(inputs.map(({ spotifyId }) => spotifyId)).toEqual(["episode"]);
+  });
+
+  it("names a malformed item without repeating its content", () => {
+    const malformed = { track: { ...spotifyItem("trackA").track, id: 5, name: "secret" } };
+
+    const parse = () => spotifyTrackInputs([spotifyItem("trackB"), malformed]);
+
+    expect(parse).toThrow(/"id"/);
+    expect(parse).not.toThrow(/secret/);
   });
 });

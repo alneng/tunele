@@ -52,6 +52,20 @@ export class PlaylistNotFoundException extends HttpException {
   }
 }
 
+/** One problem with a request. Names the field but never holds the submitted value. */
+export type RequestIssue = {
+  type: "field";
+  msg: string;
+  location: "params" | "query" | "body";
+  path?: string;
+};
+
+export class ValidationException extends HttpException {
+  constructor(public errors: RequestIssue[]) {
+    super(400, "Invalid request");
+  }
+}
+
 /**
  * Custom Error type that has a status code, message, and whether to retry request.
  * Extends HttpException
@@ -128,6 +142,8 @@ export const errorHandler: ErrorRequestHandler = (
     let additionalErrorInfo = {};
     if (error instanceof AccessDeniedException)
       additionalErrorInfo = { ...additionalErrorInfo, retry: error.retry };
+    if (error instanceof ValidationException)
+      additionalErrorInfo = { ...additionalErrorInfo, errors: error.errors };
 
     res.status(error.status).json({ ...additionalErrorInfo, message: error.message });
   } else {
