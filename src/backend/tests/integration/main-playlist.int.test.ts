@@ -170,37 +170,18 @@ describe("loadMainPlaylist", () => {
     expect(await mainRows()).toHaveLength(1);
   });
 
-  it.each([
-    {
-      case: "has no playable tracks",
-      response: spotifyPlaylist("snapshot", [
-        spotifyItem("local", { isLocal: true }),
-        missingTrackItem(),
-      ]),
-      message: "has no playable tracks",
-    },
-    {
-      case: "came back with fewer items than its total",
-      response: {
-        ...spotifyPlaylist("snapshot", [spotifyItem("trackX")]),
-        tracks: { items: [spotifyItem("trackX")], next: null, total: 2 },
-      },
-      message: "Spotify returned 1 of 2 items",
-    },
-  ])("writes nothing when the Spotify playlist $case", async ({ response, message }) => {
+  it("writes nothing when the Spotify playlist has no playable tracks", async () => {
     const main = await setupMainPlaylist();
     const track = await makeTrack({ spotifyId: "existing" });
     await makePlaylistTrack(main.id, 0, track.id);
     await makePlaylistReset(main.id);
 
-    const error = await loadMainPlaylist(
-      getTestDb(),
-      SPOTIFY_PLAYLIST_ID,
-      async () => response,
-    ).catch((thrown: unknown) => thrown);
+    const error = await load([spotifyItem("local", { isLocal: true }), missingTrackItem()]).catch(
+      (thrown: unknown) => thrown,
+    );
 
     expect(error).toBeInstanceOf(OperatorError);
-    expect((error as Error).message).toContain(message);
+    expect((error as Error).message).toContain("has no playable tracks");
 
     expect(await positionSpotifyIds(main.id)).toStrictEqual(["existing"]);
     expect(await countRows(tracks)).toBe(1);

@@ -5,7 +5,11 @@ import Logger from "@/lib/logger";
 import { RedisService } from "@/lib/redis.service";
 import CustomGameService from "@/services/custom-game.services";
 import { refreshPlaylist } from "@/utils/custom-game.utils";
-import { EmptyPlaylistException } from "@/utils/errors.utils";
+import {
+  EmptyPlaylistException,
+  IncompletePlaylistException,
+  PlaylistNotFoundException,
+} from "@/utils/errors.utils";
 import { chooseNewGameTrack } from "@/utils/game-selection.utils";
 import { CacheKeys } from "@/utils/redis.utils";
 import { fetchPlaylist } from "@/utils/spotify.utils";
@@ -116,6 +120,22 @@ describe("getDailySong", () => {
     expect(mockChooseNewGameTrack).toHaveBeenCalledWith(playlist.id, DATE);
   });
 
+  it("serves the stored playlist's game when the refresh comes back incomplete", async () => {
+    const warn = jest.spyOn(Logger, "warn").mockImplementation(() => {});
+    mockFetchPlaylist
+      .mockResolvedValueOnce(spotifyPlaylist("snapshot-2", [spotifyItem("trackA")]))
+      .mockRejectedValueOnce(new IncompletePlaylistException(100, 150));
+
+    const result = await CustomGameService.getDailySong(PLAYLIST_ID, DATE, false);
+
+    expect(result).toStrictEqual(gameTrack);
+    expect(mockChooseNewGameTrack).toHaveBeenCalledWith(playlist.id, DATE);
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+    expect(warn.mock.calls).toEqual([
+      [expect.any(String), { spotifyPlaylistId: PLAYLIST_ID, playlistId: playlist.id }],
+    ]);
+  });
+
   it("returns and caches the existing game for the date", async () => {
     mockRepos.games.getByDate.mockResolvedValue(game);
 
@@ -211,6 +231,26 @@ describe("refreshPlaylist", () => {
     expect(mockRepos.playlists.recordReset).not.toHaveBeenCalled();
     expect(result).toEqual({ ...playlist, spotifySnapshotId: "snapshot-2" });
     expect(mockRedis.delete).toHaveBeenCalledWith(TRACKLIST_KEY);
+  });
+
+  it.each([
+    {
+      case: "an unknown playlist comes back incomplete",
+      existing: null,
+      error: new IncompletePlaylistException(100, 150),
+    },
+    {
+      case: "a stored playlist is no longer available",
+      existing: playlist,
+      error: new PlaylistNotFoundException(),
+    },
+  ])("fails and stores nothing when $case", async ({ existing, error }) => {
+    jest.spyOn(Logger, "warn").mockImplementation(() => {});
+    mockFetchPlaylist.mockRejectedValue(error);
+
+    await expect(refreshPlaylist(PLAYLIST_ID, existing)).rejects.toBe(error);
+
+    expect(mockWithTransaction).not.toHaveBeenCalled();
   });
 
   it("still returns the committed playlist when clearing its cached tracklist fails", async () => {
